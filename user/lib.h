@@ -45,6 +45,10 @@ void     get_cursor(int *row, int *col);
 void     put_at(int row, int col, const char *text, size_t length);
 void     hold_output(int on);                    /* of background programs */
 
+/* Copy and paste */
+int      copy_text(const char *text, size_t length);
+int      paste_text(char **text);                /* adds a '\0'; free() it. Returns the length */
+
 /* Files */
 int      file_size(const char *path);
 int      read_file(const char *path, uint32_t offset, void *buffer, size_t size);

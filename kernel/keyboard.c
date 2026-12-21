@@ -58,7 +58,6 @@ static const char scancode_map_upper[128] = {
 /* Ctrl (the right one has the same codes after an 0xE0 byte) */
 #define SCANCODE_CTRL_DOWN    0x1D
 #define SCANCODE_CTRL_UP      0x9D
-#define SCANCODE_C            0x2E
 
 /* Alt (both, like Ctrl) */
 #define SCANCODE_ALT_DOWN     0x38
@@ -133,7 +132,10 @@ static void keyboard_irq_handler(registers_t *regs) {
     if (scancode & 0x80) return;
 
     if (ctrl_held) {
-        if (scancode == SCANCODE_C) desktop_key(KEY_INTERRUPT, 0);
+        char letter = scancode_map_lower[scancode];
+        if (letter >= 'a' && letter <= 'z' && !is_e0) {
+            desktop_key(letter, MOD_CTRL | (shift_held ? MOD_SHIFT : 0));
+        }
         return;
     }
 
@@ -146,6 +148,9 @@ static void keyboard_irq_handler(registers_t *regs) {
             case 0x50: c = KEY_DOWN_ARROW;  break;
             case 0x4B: c = KEY_LEFT_ARROW;  break;
             case 0x4D: c = KEY_RIGHT_ARROW; break;
+            case 0x47: c = KEY_HOME;        break;
+            case 0x4F: c = KEY_END;         break;
+            case 0x53: c = KEY_DELETE;      break;
             case 0x49: c = KEY_PAGE_UP;     break;
             case 0x51: c = KEY_PAGE_DOWN;   break;
             case 0x1C: c = KEY_ENTER;       break;    /* on the number pad */

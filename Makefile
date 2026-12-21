@@ -111,6 +111,7 @@ ASM_SRCS := \
 C_SRCS := \
     kernel/kernel.c     \
     kernel/terminal.c   \
+    kernel/clipboard.c  \
     kernel/screen.c     \
     kernel/gfx.c        \
     kernel/window.c     \

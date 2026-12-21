@@ -92,6 +92,12 @@
                                                             the size of the
                                                             pixels from now on */
 
+/* Copy and paste. All programs and terminals share one piece of text. */
+#define SYS_COPY          36   /* (text, length)                               */
+#define SYS_PASTE         37   /* (buffer, size)            length of the text;
+                                                            fills the buffer
+                                                            as far as it goes  */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 

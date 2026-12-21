@@ -7,6 +7,7 @@
  * ============================================================================ */
 
 #include "../include/syscall.h"
+#include "../include/clipboard.h"
 #include "../include/desktop.h"
 #include "../include/filesystem.h"
 #include "../include/idt.h"
@@ -217,6 +218,19 @@ static int sys_terminal(uint32_t command) {
     return desktop_open_terminal(text);
 }
 
+static int sys_copy(uint32_t text, uint32_t length) {
+    if (!readable(text, length)) return ERR_FAILED;
+    return clipboard_set((const char *)text, length);
+}
+
+static int sys_paste(uint32_t buffer, uint32_t size) {
+    uint32_t length = clipboard_length();
+    if (size > length) size = length;
+    if (!writable(buffer, size)) return ERR_FAILED;
+    memcpy((void *)buffer, clipboard_text(), size);
+    return (int)length;
+}
+
 static int system_call(const registers_t *r) {
     switch (r->eax) {
         case SYS_EXIT:
@@ -265,6 +279,8 @@ static int system_call(const registers_t *r) {
             return window_limits((int)r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_WINDOW_SIZE:  return window_set_size((int)r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_WINDOW_CLOSE: return window_close((int)r->ebx);
+        case SYS_COPY:         return sys_copy(r->ebx, r->ecx);
+        case SYS_PASTE:        return sys_paste(r->ebx, r->ecx);
         case SYS_TERMINAL:     return sys_terminal(r->ebx);
 
         case SYS_TIME:

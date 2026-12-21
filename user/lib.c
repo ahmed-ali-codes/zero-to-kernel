@@ -225,6 +225,27 @@ void free(void *memory) {
 }
 
 /* --------------------------------------------------------------------------
+ * Copy and paste
+ * -------------------------------------------------------------------------- */
+int copy_text(const char *text, size_t length) { return CALL(SYS_COPY, text, length, 0, 0); }
+
+int paste_text(char **text) {
+    /* Somebody else can copy another text between the two calls */
+    for (int size = 1024; ; ) {
+        *text = malloc((size_t)size + 1);
+        if (!*text) return ERR_NO_MEMORY;
+        int length = CALL(SYS_PASTE, *text, size, 0, 0);
+        if (length >= 0 && length <= size) {
+            (*text)[length] = '\0';
+            return length;
+        }
+        free(*text);
+        if (length < 0) return length;
+        size = length;
+    }
+}
+
+/* --------------------------------------------------------------------------
  * Files
  * -------------------------------------------------------------------------- */
 int is_directory(const char *path) {

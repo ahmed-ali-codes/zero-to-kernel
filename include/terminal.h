@@ -35,12 +35,21 @@ typedef struct {
     int      rows, cols;
     int      history_head, history_count;
     int      view;                     /* lines scrolled back, 0 = none */
+    int      first_line;               /* number of the line in cells[0], counted
+                                        * since the start; the history ends there */
     int      row, col;
     uint8_t  color;                    /* (background << 4) | text */
     int      dirty_first, dirty_last;  /* rows that changed since last drawn */
 
     volatile char keys[KEY_QUEUE];
     volatile uint32_t key_head, key_tail;
+    uint32_t paste_at, paste_version;  /* what is left of the text being pasted */
+    int      pasting;
+
+    /* Selected with the mouse: from one place to the other, both included */
+    int      selected;
+    int      from_line, from_col, to_line, to_col;
+
     int      shell;                    /* task that Ctrl+C does not stop */
     int      foreground;               /* task that gets the keys */
     int      held_by;                  /* task that keeps others from printing */
@@ -85,7 +94,7 @@ void terminal_put_at(int row, int col, const char *text, size_t len);
  * -------------------------------------------------------------------------- */
 
 /* A key was pressed (called from interrupts, too). Handles the keys that
- * control the terminal itself: scrolling back and Ctrl+C. */
+ * control the terminal itself: scrolling back, Ctrl+C and Ctrl+V. */
 void terminal_key(terminal_t *t, char key, int modifiers);
 
 /* Scroll back (positive) or forward */
@@ -106,5 +115,12 @@ void terminal_wait_for_turn(void);
 
 /* The cell currently visible at a position, taking scrolling into account */
 uint16_t terminal_cell(const terminal_t *t, int row, int col);
+
+/* --------------------------------------------------------------------------
+ * Selecting text with the mouse. Positions are those on the screen.
+ * -------------------------------------------------------------------------- */
+void terminal_select_from(terminal_t *t, int row, int col);
+void terminal_select_to(terminal_t *t, int row, int col);
+int  terminal_is_selected(const terminal_t *t, int row, int col);
 
 #endif /* TERMINAL_H */

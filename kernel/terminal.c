@@ -6,6 +6,7 @@
  * ============================================================================ */
 
 #include "../include/terminal.h"
+#include "../include/clipboard.h"
 #include "../include/format.h"
 #include "../include/idt.h"
 #include "../include/keys.h"
@@ -66,6 +67,7 @@ static void blank_row(terminal_t *t, int row) {
 
 static void clear(terminal_t *t) {
     for (int row = 0; row < TERMINAL_MAX_ROWS; row++) blank_row(t, row);
+    t->selected = 0;
     t->view = t->row = t->col = 0;
     mark(t, 0, t->rows - 1);
 }
@@ -82,6 +84,7 @@ static void scroll_up(terminal_t *t) {
     memcpy(t->history[t->history_head], t->cells[0], sizeof(t->cells[0]));
     t->history_head = (t->history_head + 1) % HISTORY_LINES;
     if (t->history_count < HISTORY_LINES) t->history_count++;
+    t->first_line++;
     memcpy(t->cells[0], t->cells[1], (uint32_t)(t->rows - 1) * sizeof(t->cells[0]));
     blank_row(t, t->rows - 1);
 }
@@ -93,6 +96,7 @@ static void scroll_down(terminal_t *t) {
     }
     t->history_head = (t->history_head + HISTORY_LINES - 1) % HISTORY_LINES;
     t->history_count--;
+    t->first_line--;
     memcpy(t->cells[0], t->history[t->history_head], sizeof(t->cells[0]));
 }
 
@@ -132,10 +136,15 @@ static void put(terminal_t *t, char c) {
     mark(t, t->row, t->row);
 }
 
+/* A line by its number, which has to be in the history or on the screen */
+static const uint16_t *find_line(const terminal_t *t, int line) {
+    if (line >= t->first_line) return t->cells[line - t->first_line];
+    int back = t->first_line - line;
+    return t->history[(t->history_head - back + HISTORY_LINES) % HISTORY_LINES];
+}
+
 uint16_t terminal_cell(const terminal_t *t, int row, int col) {
-    if (row >= t->view) return t->cells[row - t->view][col];
-    int line = t->history_head - t->view + row;
-    return t->history[(line + HISTORY_LINES) % HISTORY_LINES][col];
+    return find_line(t, t->first_line - t->view + row)[col];
 }
 
 void terminal_init(terminal_t *t) {
@@ -269,16 +278,116 @@ void terminal_scroll(terminal_t *t, int lines) {
     screen_update(t);
 }
 
+/* --------------------------------------------------------------------------
+ * Copy and paste
+ * -------------------------------------------------------------------------- */
+void terminal_select_from(terminal_t *t, int row, int col) {
+    if (t->selected) mark(t, 0, t->rows - 1);
+    t->selected  = 0;
+    t->from_line = t->first_line - t->view + row;
+    t->from_col  = col;
+}
+
+void terminal_select_to(terminal_t *t, int row, int col) {
+    int line = t->first_line - t->view + row;
+    if (!t->selected && line == t->from_line && col == t->from_col) return;
+    t->selected = 1;
+    t->to_line  = line;
+    t->to_col   = col;
+    mark(t, 0, t->rows - 1);
+}
+
+/* The selected part of a line: from *first up to and including *last */
+static int selected_part(const terminal_t *t, int line, int *first, int *last) {
+    int back = t->to_line < t->from_line || (t->to_line == t->from_line && t->to_col < t->from_col);
+    int start_line = back ? t->to_line : t->from_line, start_col = back ? t->to_col : t->from_col;
+    int end_line   = back ? t->from_line : t->to_line, end_col   = back ? t->from_col : t->to_col;
+    if (!t->selected || line < start_line || line > end_line) return 0;
+    *first = line == start_line ? start_col : 0;
+    *last  = line == end_line && end_col < t->cols ? end_col : t->cols - 1;
+    return 1;
+}
+
+int terminal_is_selected(const terminal_t *t, int row, int col) {
+    int first, last;
+    return selected_part(t, t->first_line - t->view + row, &first, &last) &&
+           col >= first && col <= last;
+}
+
+static void copy_selected(terminal_t *t) {
+    char *text = kmalloc((HISTORY_LINES + TERMINAL_MAX_ROWS) * (TERMINAL_MAX_COLS + 1));
+    if (!text) return;
+    uint32_t length = 0;
+    for (int line = t->first_line - t->history_count; line < t->first_line + t->rows; line++) {
+        int first, last, ignored;
+        if (!selected_part(t, line, &first, &last)) continue;
+        const uint16_t *cells = find_line(t, line);
+        uint32_t end = length;                     /* without spaces at the end */
+        for (int col = first; col <= last; col++) {
+            char c = (char)cells[col];
+            text[length++] = c >= 32 && c < 127 ? c : ' ';
+            if (text[length - 1] != ' ') end = length;
+        }
+        /* A line that reaches the right side goes on in the next one */
+        if (last == t->cols - 1 && end == length && end > 0) continue;
+        length = end;
+        if (selected_part(t, line + 1, &ignored, &ignored)) text[length++] = '\n';
+    }
+    clipboard_set(text, length);
+    kfree(text);
+    t->selected = 0;
+    mark(t, 0, t->rows - 1);
+    screen_update(t);
+}
+
+static void start_paste(terminal_t *t) {
+    if (!clipboard_length()) return;
+    t->pasting       = 1;
+    t->paste_at      = 0;
+    t->paste_version = clipboard_version();
+    task_wake((const void *)t->keys);
+}
+
+/* The next key, or 0 if there is none */
+static int next_key(terminal_t *t) {
+    while (t->pasting) {
+        if (t->paste_version != clipboard_version() || t->paste_at >= clipboard_length()) {
+            t->pasting = 0;
+            break;
+        }
+        char c = clipboard_text()[t->paste_at++];
+        if (c == '\n') return KEY_ENTER;
+        if (c == '\t') return ' ';
+        if (c >= 32 && c < 127) return c;
+    }
+    if (t->key_head == t->key_tail) return 0;
+    return (uint8_t)t->keys[t->key_tail++ % KEY_QUEUE];
+}
+
+/* Ctrl+C: stop the program and whatever is still being pasted */
+static void interrupt(terminal_t *t) {
+    t->pasting = 0;
+    if (t->foreground && t->foreground != t->shell) task_kill(t->foreground);
+}
+
 void terminal_key(terminal_t *t, char key, int modifiers) {
     int shift = modifiers & MOD_SHIFT;
 
+    if (modifiers & MOD_CTRL) {
+        if (key == 'c' && t->selected) copy_selected(t);
+        else if (key == 'c') interrupt(t);
+        if (key == 'v') start_paste(t);
+        return;
+    }
     if (key == KEY_PAGE_UP)                    terminal_scroll(t, SCROLL_PAGE);
     else if (key == KEY_PAGE_DOWN)             terminal_scroll(t, -SCROLL_PAGE);
     else if (key == KEY_UP_ARROW && shift)     terminal_scroll(t, 1);
     else if (key == KEY_DOWN_ARROW && shift)   terminal_scroll(t, -1);
-    else if (key == KEY_INTERRUPT) {
-        if (t->foreground && t->foreground != t->shell) task_kill(t->foreground);
-    } else {
+    else {
+        if (t->selected) {
+            t->selected = 0;
+            mark(t, 0, t->rows - 1);
+        }
         add_key(t, key);
     }
 }
@@ -289,11 +398,7 @@ int terminal_read_key(void) {
 
     int key = 0;
     __asm__ volatile ("cli");       /* so no key arrives just before waiting */
-    while (t->key_head == t->key_tail && !task_is_killed()) task_wait((const void *)t->keys);
-    if (t->key_head != t->key_tail) {
-        key = (uint8_t)t->keys[t->key_tail % KEY_QUEUE];
-        t->key_tail++;
-    }
+    while (!task_is_killed() && !(key = next_key(t))) task_wait((const void *)t->keys);
     __asm__ volatile ("sti");
     return key;
 }

@@ -8,7 +8,8 @@
 #ifndef KEYS_H
 #define KEYS_H
 
-#define KEY_INTERRUPT    0x03      /* Ctrl+C */
+#define KEY_HOME         0x01
+#define KEY_END          0x02
 #define KEY_BACKSPACE    0x08
 #define KEY_TAB          0x09
 #define KEY_ENTER        0x0D
@@ -21,9 +22,11 @@
 #define KEY_F4           0x17
 #define KEY_ESC          0x1B
 #define KEY_RESIZE       0x1C      /* not a key: the terminal has another size */
+#define KEY_DELETE       0x7F
 
 /* Keys held down at the same time */
 #define MOD_SHIFT        1
 #define MOD_ALT          2
+#define MOD_CTRL         4         /* only sent with letters, always small ones */
 
 #endif /* KEYS_H */

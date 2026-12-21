@@ -234,6 +234,12 @@ static void shell_readline(char *buf, size_t len) {
       print(buf + cursor_pos);
       print_char(' ');
       cursor_back(line_len + 1 - cursor_pos);
+    } else if (c == KEY_HOME) {
+      cursor_back(cursor_pos);
+      cursor_pos = 0;
+    } else if (c == KEY_END) {
+      cursor_back(cursor_pos - line_len);
+      cursor_pos = line_len;
     } else if (c == KEY_LEFT_ARROW) {
       if (cursor_pos == 0) continue;
       cursor_pos--;

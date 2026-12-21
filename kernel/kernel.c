@@ -112,7 +112,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
 
     /* 10. Filesystem */
     fs_init();
-    ok("In-memory filesystem (16 files x 256 B)");
+    ok("In-memory filesystem (32 files x 256 B)");
 
     /* Boot complete */
     terminal_writestring("\n");

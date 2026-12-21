@@ -17,11 +17,11 @@ Boots via GRUB 2 and runs inside the QEMU emulator.
 
 For in-depth explanations of the system design, APIs, code standards, and testing procedures, please refer to the specialized documentation:
 
-*   **[ARCHITECTURE.md](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/ARCHITECTURE.md)**: Details GDT/IDT tables, PIC remapping, memory management internals, hardware drivers, and the hierarchical `MiniFS` filesystem.
-*   **[DEVELOPER_GUIDE.md](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/DEVELOPER_GUIDE.md)**: Setup the cross-compiler toolchain, build command lines, coding standards, and interactive GDB kernel debugging.
-*   **[API_REFERENCE.md](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/API_REFERENCE.md)**: Developer documentation for kernel module entry points, terminal writers, memory allocation, keyboard buffers, and filesystem APIs.
-*   **[TESTING.md](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/TESTING.md)**: Manual verification checklists for boot routines, shell commands, filesystems, and memory leak tests.
-*   **[CHANGELOG.md](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/CHANGELOG.md)**: Version history, tags, and features catalog from version `v0.1` up to the current release.
+*   **[ARCHITECTURE.md](ARCHITECTURE.md)**: Details GDT/IDT tables, PIC remapping, memory management internals, hardware drivers, and the hierarchical `MiniFS` filesystem.
+*   **[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)**: Setup the cross-compiler toolchain, build command lines, coding standards, and interactive GDB kernel debugging.
+*   **[API_REFERENCE.md](API_REFERENCE.md)**: Developer documentation for kernel module entry points, terminal writers, memory allocation, keyboard buffers, and filesystem APIs.
+*   **[TESTING.md](TESTING.md)**: Manual verification checklists for boot routines, shell commands, filesystems, and memory leak tests.
+*   **[CHANGELOG.md](CHANGELOG.md)**: Version history, tags, and features catalog from version `v0.1` up to the current release.
 
 ---
 
@@ -34,11 +34,11 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | GDT | Flat memory model — null, kernel code, kernel data |
 | IDT | 32 CPU exception handlers + 16 hardware IRQ gates |
 | PIC | 8259A remapped (IRQ 0-15 → vectors 32-47) |
-| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, ring buffer, Shift/CapsLock, full Numpad support |
+| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, ring buffer, Shift/CapsLock, Numpad digits and arrows (Numpad Enter and `/` not yet supported) |
 | Mouse | IRQ12, PS/2 IntelliMouse scroll support, scroll-wheel terminal interaction |
-| Shell | 30+ interactive shell utilities (calculator, passgen, todo manager, notes) |
+| Shell | 40+ interactive shell utilities (calculator, passgen, todo manager, notes) |
 | Memory | 256 KiB heap, block-list allocator, kmalloc/kfree with coalescing |
-| Filesystem | Hierarchical in-memory flat filesystem (`MiniFS`) — 32 files/directories, `/root` path resolution |
+| Filesystem | In-memory filesystem with directories (`MiniFS`) — 32 files/directories, 256 bytes per file, `/root` path resolution |
 | Text Editor | Fullscreen interactive C editor (`MiniEdit`) with ESC-to-save support |
 
 ---
@@ -62,7 +62,7 @@ MiniOS/
 │   ├── mouse.c           ; PS/2 IntelliMouse IRQ12 driver
 │   ├── editor.c          ; MiniEdit text editor interface
 │   ├── shell.c           ; Interactive command shell
-│   └── filesystem.c      ; In-memory flat filesystem
+│   └── filesystem.c      ; In-memory filesystem (MiniFS)
 ├── include/              ; Header files for all modules
 ├── grub/
 │   └── grub.cfg          ; GRUB menu entry
@@ -143,13 +143,16 @@ del [file]    — permanently deletes a file
 cpy [src][dst]— copy a file
 mov [src][dst]— move a file into a directory
 rename [s][n] — rename a file
-look [file]   — search for a file by name
+look [file]   — check whether a file exists
 mkd [dir]     — create a new directory
-deld [dir]    — delete a directory
+deld [dir]    — delete an empty directory
 goto [dir]    — change current directory
 wdir          — print working directory
 hunt[file][w] — search word inside file
 cnt [file]    — count words, lines, and bytes
+top [file][n] — show the first n lines of a file
+btm [file][n] — show the last n lines of a file
+fm            — interactive file manager
 flip          — flip a coin
 dice          — roll a dice
 date          — show simulated UTC date
@@ -163,9 +166,12 @@ notes [opts]  — write, list, or view notes
 sysinfo       — diagnostic dashboard
 whoiam        — prints current active user (root)
 rst           — triggers system soft reboot
-bye           — shutdowns the CPU execution
+bye           — halts the CPU (does not power off the machine)
 disk          — prints memory-filesystem statistics
 dtree         — prints nested folder hierarchy visual tree
+ref [cmd]     — show help for one command
+ver           — show the MiniOS version
+splash        — show the welcome banner
 ```
 
 ### Example session
@@ -179,16 +185,18 @@ Created: /root/notes.txt
 
 minios:/root> write notes.txt
 Enter text: This is my first OS file
-Written to /root/notes.txt (25 bytes)
+Written to /root/notes.txt (24 bytes)
 
 minios:/root> laf
-  notes.txt                 (25 bytes)
-  1 file(s)
+  notes.txt                 (24 bytes)
+  1 item(s)
 
 minios:/root> memo
 Heap total : 262144 bytes
-Heap used  : 25 bytes
-Heap free  : 262119 bytes
+Heap used  : 0 bytes
+Heap free  : 262144 bytes
+
+(Files live in a fixed table, not on the heap, so heap use stays at 0.)
 
 minios:/root> osinfo
   MiniOS v1.0

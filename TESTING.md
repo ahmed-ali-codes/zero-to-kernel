@@ -32,7 +32,7 @@ Ensure the boot sequence runs correctly by verifying the boot sequence output:
    - `[ OK ] Programmable Interval Timer (100 Hz)`
    - `[ OK ] PS/2 Keyboard driver (IRQ1)`
    - `[ OK ] PS/2 Mouse driver with scroll wheel (IRQ12)`
-   - `[ OK ] In-memory filesystem (16 files x 256 B)`
+   - `[ OK ] In-memory filesystem (32 files x 256 B)`
 
 ---
 
@@ -46,7 +46,7 @@ Test the terminal shell commands to ensure appropriate behavior:
 | `wrt hello` | Echo input string | Output: `hello` | [ ] Pass |
 | `osinfo` | Show OS Metadata | Output shows Author name (`Ahmed Ali`) and compiler tools stack. | [ ] Pass |
 | `calc 10 * 5` | Mathematical Calculator | Output: `Result: 50` | [ ] Pass |
-| `passgen 10` | Random Password Generator | Displays a 10-character alphanumeric string. | [ ] Pass |
+| `passgen 10` | Random Password Generator | Displays a 10-character string of letters, digits and symbols. | [ ] Pass |
 | `flip` / `dice` | RNG tests | Random coin flip or dice number generated. | [ ] Pass |
 | `uptime` | PIT Counter Check | Shows system uptime formatting as `hh:mm:ss`. Increases dynamically. | [ ] Pass |
 
@@ -77,12 +77,12 @@ Because the filesystem operates entirely in volatile memory, testing verifies re
 
 ---
 
-## 5. Memory Heap & Allocation Leak Verification
+## 5. Memory Heap Check
 
-Memory safety can be verified using the heap manager debugger commands:
+Nothing in MiniOS calls `kmalloc()` yet: files are stored in a fixed table, not on the heap. The heap therefore cannot be leak-tested from the shell.
 
-1. Check baseline heap allocation: `memo`. Write down the heap used bytes value (Baseline).
-2. Create and write to multiple dummy files (e.g., 5 files).
-3. Check `memo` stats: the used heap memory bytes should increase proportionally.
-4. Delete all created dummy files.
-5. Check `memo` stats again: the heap used bytes must return exactly to the Baseline value, confirming that `kfree()` coalesced the heap blocks correctly with zero memory leaks.
+1. Run `memo`. It should report `Heap used  : 0 bytes`.
+2. Create, write and delete a few files.
+3. Run `memo` again. It should still report `0 bytes`.
+
+Once a subsystem starts using `kmalloc()`, replace this with a real leak test: note the used bytes, allocate, free, and confirm the value returns to where it started.

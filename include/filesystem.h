@@ -2,7 +2,7 @@
  * include/filesystem.h — In-Memory Flat Filesystem Interface
  *
  * Purpose : Simple flat file table stored entirely in RAM. Supports up to
- *           16 files, each holding up to 256 bytes of data. All files are
+ *           32 files, each holding up to 256 bytes of data. All files are
  *           lost on reboot — this is intentional for v1.0.
  * ============================================================================ */
 

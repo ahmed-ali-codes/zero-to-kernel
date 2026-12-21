@@ -115,4 +115,4 @@ When modifying the kernel or adding drivers, adhere to these guidelines:
     */
    void *kmalloc(size_t size);
    ```
-3. **Hardware Boundaries**: Never perform direct I/O port writes outside of wrapper interfaces (`outb`, `inb`, `io_wait` defined in [pic.h](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/include/pic.h)).
+3. **Hardware Boundaries**: Never perform direct I/O port writes outside of wrapper interfaces (`outb`, `inb`, `io_wait` defined in [pic.h](include/pic.h)).

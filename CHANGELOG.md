@@ -4,6 +4,19 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- Caps Lock now affects letters only; digits and symbols are unchanged.
+- `calc`, `todo add` and `notes view` no longer write past their buffers on long input.
+- `calc` handles negative numbers and reports overflow and invalid input.
+- `hunt`, `cnt` and `fm` resolve paths relative to the current directory.
+- `deld` refuses non-empty, current and system directories; `del` refuses directories.
+- `cmds` lists every command.
+- Boot message shows the real file limit (32).
+
+---
+
 ## [1.0.0] - 2026-06-12
 
 ### Added

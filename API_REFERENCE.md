@@ -6,13 +6,13 @@ This document provides function signatures, descriptions, parameters, return val
 
 ## 1. VGA Screen Driver (`screen.h`)
 
-Declared in [screen.h](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/include/screen.h). All functions print to the VGA memory buffer at `0xB8000`.
+Declared in [screen.h](include/screen.h). All functions print to the VGA memory buffer at `0xB8000`.
 
 ### `terminal_init`
 ```c
 void terminal_init(void);
 ```
-- **Description**: Initializes the VGA text terminal. Clears memory buffers, sets default colors to white text on a black background, and sets the hardware cursor to `(0, 0)`.
+- **Description**: Initializes the VGA text terminal. Clears memory buffers, sets default colors to light grey text on a black background, and sets the hardware cursor to `(0, 0)`.
 
 ### `terminal_clear`
 ```c
@@ -26,7 +26,7 @@ void terminal_putchar(char c);
 ```
 - **Description**: Prints a single character `c` to the screen at the current cursor position. Handles special control characters:
   - `\n`: Carriage return and moves cursor to the next line.
-  - `\t`: Inserts four spaces.
+  - `\t`: Advances to the next 8-column tab stop.
   - `\b` (Backspace): Moves the cursor back one slot.
   - Auto-scrolls the screen if printing reaches the bottom row.
 
@@ -52,7 +52,7 @@ void terminal_printf(const char *fmt, ...);
 
 ## 2. Heap Memory Manager (`memory.h`)
 
-Declared in [memory.h](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/include/memory.h). Manages dynamic memory allocation.
+Declared in [memory.h](include/memory.h). Manages dynamic memory allocation.
 
 ### `memory_init`
 ```c
@@ -90,7 +90,7 @@ void memory_print_stats(void);
 
 ## 3. Keyboard Input Subsystem (`keyboard.h`)
 
-Declared in [keyboard.h](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/include/keyboard.h).
+Declared in [keyboard.h](include/keyboard.h).
 
 ### `keyboard_getchar`
 ```c
@@ -117,7 +117,7 @@ int keyboard_readline(char *buf, size_t len);
 
 ## 4. In-Memory Filesystem (`filesystem.h`)
 
-Declared in [filesystem.h](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/include/filesystem.h).
+Declared in [filesystem.h](include/filesystem.h).
 
 ### `fs_init`
 ```c
@@ -174,7 +174,7 @@ int fs_delete(const char *name);
 
 ## 5. MiniEdit Text Editor (`editor.h`)
 
-Declared in [editor.h](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/include/editor.h).
+Declared in [editor.h](include/editor.h).
 
 ### `editor_open`
 ```c

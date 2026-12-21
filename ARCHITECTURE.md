@@ -51,7 +51,7 @@ sequenceDiagram
     BIOS->>GRUB: Load GRUB from ISO
     GRUB->>BootASM: Read Multiboot header & jump to _start
     activate BootASM
-    Note over BootASM: Setup kernel stack pointer<br/>Disable interrupts
+    Note over BootASM: Setup kernel stack pointer<br/>(GRUB leaves interrupts disabled)
     BootASM->>KernelC: Call kernel_main(magic, mbi)
     deactivate BootASM
     activate KernelC
@@ -67,7 +67,7 @@ sequenceDiagram
 2. **`boot/boot.asm`**: 
    - Defines the Multiboot header fields (magic, flags, checksum).
    - Establishes a 16 KiB stack area in the `.bss` section.
-   - Sets the stack pointer `esp` and disables interrupts (`cli`).
+   - Sets the stack pointer `esp`. Interrupts are already disabled when GRUB hands over control.
    - Jumps to the C-entry point `kernel_main`.
 3. **`kernel/kernel.c`**: Initializes terminal output first, prints the splash screen, and proceeds to install memory managers, descriptor tables, interrupt controllers, and hardware drivers in sequence.
 4. **Shell Execution**: Triggers the interactive shell, enabling CPU interrupts (`sti`) to accept hardware keyboard and mouse input.
@@ -77,32 +77,32 @@ sequenceDiagram
 ## 3. Core Kernel Subsystems
 
 ### 3.1. Descriptor Tables & Interrupts
-- **Global Descriptor Table (GDT)** ([gdt.c](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/kernel/gdt.c)): Sets up three segment descriptors using a flat memory layout model where segments span the entire 4 GiB address space:
+- **Global Descriptor Table (GDT)** ([gdt.c](kernel/gdt.c)): Sets up three segment descriptors using a flat memory layout model where segments span the entire 4 GiB address space:
   - **Null Descriptor** (Selector `0x00`)
   - **Kernel Code Segment** (Selector `0x08`, base `0`, limit `0xFFFFFFFF`, Ring 0, Read/Execute)
   - **Kernel Data Segment** (Selector `0x10`, base `0`, limit `0xFFFFFFFF`, Ring 0, Read/Write)
-- **Interrupt Descriptor Table (IDT)** ([idt.c](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/kernel/idt.c)): Contains 256 interrupt gates. It registers stubs for 32 processor exceptions (vectors `0-31`) and 16 hardware interrupts (vectors `32-47`).
-- **Programmable Interrupt Controller (PIC)** ([pic.c](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/kernel/pic.c)): Remaps the dual 8259A PIC chips. By default, IBM-compatible PCs map hardware interrupts IRQ 0-7 to CPU vectors 8-15 (conflicting with CPU exceptions like Double Faults). MiniOS remaps IRQ 0-7 to vector numbers 32-39 and IRQ 8-15 to vector numbers 40-47.
+- **Interrupt Descriptor Table (IDT)** ([idt.c](kernel/idt.c)): Contains 256 interrupt gates. It registers stubs for 32 processor exceptions (vectors `0-31`) and 16 hardware interrupts (vectors `32-47`).
+- **Programmable Interrupt Controller (PIC)** ([pic.c](kernel/pic.c)): Remaps the dual 8259A PIC chips. By default, IBM-compatible PCs map hardware interrupts IRQ 0-7 to CPU vectors 8-15 (conflicting with CPU exceptions like Double Faults). MiniOS remaps IRQ 0-7 to vector numbers 32-39 and IRQ 8-15 to vector numbers 40-47.
 
 ---
 
 ## 4. Memory Management
 
-MiniOS implements a **Block-List Heap Allocator** inside [memory.c](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/kernel/memory.c).
+MiniOS implements a **Block-List Heap Allocator** inside [memory.c](kernel/memory.c).
 
 ```text
-Heap Region: Defined in linker.ld (immediately following the kernel binary)
+Heap Region: Static array in the kernel .bss section (memory.c)
 Heap Size  : 256 KiB (262,144 bytes)
 
 Block Header Structure:
 ┌─────────────────┬─────────────────┬─────────────────────────┐
-│ size_t size     │ int is_free     │ struct block *next      │
+│ size_t size     │ int free        │ struct block *next      │
 └─────────────────┴─────────────────┴─────────────────────────┘
 ```
 
-- **Initialization**: Carves out a fixed `256 KiB` heap buffer. The entire buffer starts as a single block marked as `is_free = 1`.
-- **`kmalloc(size)`**: Walks the linked list of blocks. It looks for the first block where `is_free == 1` and `size >= requested_size` (First-Fit). If the block size exceeds the request + header size, the block is split into two, leaving the remainder free.
-- **`kfree(ptr)`**: Locates the header corresponding to the pointer, marks the block `is_free = 1`, and walks the list to coalesce adjacent free blocks to prevent memory fragmentation.
+- **Initialization**: Carves out a fixed `256 KiB` heap buffer. The entire buffer starts as a single block marked as `free = 1`. No subsystem allocates from the heap yet.
+- **`kmalloc(size)`**: Walks the linked list of blocks. It looks for the first block where `free == 1` and `size >= requested_size` (First-Fit). If the block size exceeds the request + header size, the block is split into two, leaving the remainder free.
+- **`kfree(ptr)`**: Locates the header corresponding to the pointer, marks the block `free = 1`, and walks the list to coalesce adjacent free blocks to prevent memory fragmentation.
 
 ---
 
@@ -114,7 +114,7 @@ Block Header Structure:
 - Each character cell occupies 2 bytes:
   - Byte 0: ASCII character value.
   - Byte 1: Attribute byte containing foreground and background colors (4 bits each).
-- Auto-scrolls the screen by shifting rows upwards using `memcpy` when the cursor reaches the 25th row.
+- Auto-scrolls the screen by shifting rows upwards when the cursor passes the 24th row (the 25th row is left unused to avoid a QEMU cropping bug on macOS).
 
 ### 5.2. PS/2 Keyboard Driver
 - Operates on hardware line **IRQ1** (vector 33).
@@ -137,12 +137,12 @@ Block Header Structure:
 
 ## 6. MiniFS (In-Memory Filesystem)
 
-MiniFS is an custom, hierarchical in-memory filesystem implemented in [filesystem.c](file:///Users/apple/Documents/Ecotrustia-data/Own-projects-planning/mini-os/MiniOS/kernel/filesystem.c).
+MiniFS is an custom, hierarchical in-memory filesystem implemented in [filesystem.c](kernel/filesystem.c).
 
 - **Structure**: 
   - Supports up to **32 file/directory slots**.
   - Pathnames are stored as absolute paths (e.g. `/root/notes.txt`).
-  - Max filename length: **64 bytes**.
+  - Max path length: **63 characters** (the full path, not just the name).
   - Max file capacity: **256 bytes** of raw text data.
 - **Directories**: Directories are special slots marked with `is_dir = 1`. Paths are resolved relative to a global state variable `current_dir` maintained by the shell.
 - **Persistence**: Because the files are stored in a static array in the kernel's RAM memory, all filesystem states are volatile and reset upon system reboot.

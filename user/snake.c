@@ -57,8 +57,11 @@ static void new_game(void) {
     place_food();
 }
 
+/* Without a sound card, nothing happens */
 static void game_over(void) {
     playing = 0;
+    beep(330, 90);
+    beep(220, 160);
     if (score > best) best = score;
 }
 
@@ -78,6 +81,8 @@ static void move(void) {
     snake[0] = head;
     if (!ate) return;
     score++;
+    beep(660, 30);
+    beep(990, 50);
     if (length == COLS * ROWS) game_over();           /* won: the field is full */
     else place_food();
 }

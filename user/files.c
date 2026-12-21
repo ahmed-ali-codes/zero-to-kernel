@@ -1,7 +1,7 @@
 /* files [directory] — file manager in a window
  *
  * Double click or Enter opens: directories here, programs directly, and all
- * other files in Notepad. */
+ * other files in Notepad. Sounds are played. */
 
 #include "window.h"
 
@@ -175,6 +175,12 @@ static int has_window(const char *name) {
     return 0;
 }
 
+static int is_sound(const char *name) {
+    size_t length = strlen(name);
+    return length > 4 && (strcmp(name + length - 4, ".wav") == 0 ||
+                          strcmp(name + length - 4, ".WAV") == 0);
+}
+
 static void open_selected(void) {
     char path[PATH_MAX], magic[4], command[PATH_MAX + 10] = "";
     if (selected < 0) return;
@@ -193,6 +199,10 @@ static void open_selected(void) {
         result = start_program(path, e->name);
     } else if (program) {
         result = open_terminal(path);
+    } else if (is_sound(e->name)) {
+        strcpy(command, "play ");
+        strcat(command, path);
+        result = open_terminal(command);
     } else {
         strcpy(command, "notepad ");
         strcat(command, path);

@@ -151,7 +151,10 @@ static void keyboard_irq_handler(registers_t *regs) {
     } else {
         /* Map scancode to ASCII */
         if (scancode < 128) {
-            int use_upper = shift_held ^ capslock_on;
+            /* Caps Lock only applies to letters */
+            char base = scancode_map_lower[scancode];
+            int is_letter = (base >= 'a' && base <= 'z');
+            int use_upper = shift_held ^ (is_letter && capslock_on);
             c = use_upper ? scancode_map_upper[scancode] : scancode_map_lower[scancode];
         } else {
             return;

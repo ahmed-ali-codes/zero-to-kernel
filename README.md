@@ -1,13 +1,17 @@
 # MiniOS
 
-A minimal, text-mode x86 operating system built from scratch in C99 and x86 Assembly.
-Boots via GRUB 2 and runs inside the QEMU emulator.
+A small x86 operating system with a desktop, built from scratch in C99 and x86 Assembly.
+Boots via GRUB 2 and runs in a virtual machine (QEMU).
 
 **Author**: Ahmed Ali  
 **Stack**: C99 + x86 Assembly (NASM) · GRUB 2 · QEMU  
 **Target**: x86 (i686), 32-bit protected mode
 
 ---
+
+![The desktop with a terminal, the file manager, the clock and snake](docs/desktop.png)
+
+Text mode:
 
 <img width="1710" height="1107" alt="Screenshot 2026-06-12 at 7 02 02 AM" src="https://github.com/user-attachments/assets/eb545564-94e4-43a0-823f-59f94613b47b" />
 
@@ -17,7 +21,7 @@ Boots via GRUB 2 and runs inside the QEMU emulator.
 
 For in-depth explanations of the system design, APIs, code standards, and testing procedures, please refer to the specialized documentation:
 
-*   **[ARCHITECTURE.md](ARCHITECTURE.md)**: Details GDT/IDT tables, PIC remapping, memory, multitasking, system calls, drivers and the filesystem.
+*   **[ARCHITECTURE.md](ARCHITECTURE.md)**: Details GDT/IDT tables, PIC remapping, memory, multitasking, system calls, the desktop, drivers and the filesystem.
 *   **[DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)**: Setup the cross-compiler toolchain, build command lines, coding standards, and interactive GDB kernel debugging.
 *   **[API_REFERENCE.md](API_REFERENCE.md)**: Developer documentation for the kernel modules and the system calls programs can use.
 *   **[TESTING.md](TESTING.md)**: The automatic boot test and manual checklists.
@@ -30,20 +34,22 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Subsystem | Details |
 |---|---|
 | Bootloader | GRUB 2 (Multiboot spec) |
-| Screen driver | VGA text buffer (0xB8000), 80×25, 16 colours, auto-scroll, printf |
+| Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
+| Desktop | Windows you can move and close, taskbar with clock, mouse pointer, up to 16 windows |
+| Apps | Terminal, Files, Clock, Snake |
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
-| Multitasking | Round-robin, 100 switches per second, up to 15 programs next to the shell |
-| Programs | ELF files loaded from `/bin`, 10 system calls, sources in `user/` |
-| Disk | IDE hard disk (PIO), first disk found |
+| Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
+| Programs | ELF files loaded from `/bin`, 33 system calls, sources in `user/`; they can open windows |
+| Disk | IDE hard disk (PIO), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
-| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl+C, Numpad digits and arrows (Numpad Enter and `/` not yet supported) |
-| Mouse | IRQ12, PS/2 IntelliMouse, scroll wheel scrolls the terminal |
-| Shell | 40+ commands (calculator, passgen, todo manager, notes) |
+| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl+C, Alt+Tab, Alt+F4, Numpad |
+| Mouse | IRQ12, PS/2 IntelliMouse, movement, left button, scroll wheel |
+| Shell | 40+ commands (calculator, passgen, todo manager, notes). A normal program: if it crashes, only its terminal starts a new one |
 | Text Editor | Fullscreen editor (`MiniEdit`) with arrow-key cursor movement; ESC saves |
 
-Known limits: paths up to 63 characters, no network, no sound, text mode only, one user. The shell itself is still part of the kernel.
+Known limits: paths up to 63 characters, no network, no sound, one user, one screen size, windows cannot be resized.
 
 ---
 
@@ -56,9 +62,13 @@ MiniOS/
 │   └── interrupts.asm    ; ISR/IRQ assembly stubs + gdt_flush/idt_flush
 ├── kernel/
 │   ├── kernel.c          ; kernel_main() — initialises all subsystems
-│   ├── screen.c          ; VGA text mode driver
+│   ├── terminal.c        ; Text terminals: contents, scrollback, keys
+│   ├── screen.c          ; Shows terminals as pixels or VGA text
+│   ├── gfx.c             ; Graphics screen
+│   ├── window.c          ; Windows and their events
+│   ├── desktop.c         ; Taskbar, mouse pointer, moving and closing windows
 │   ├── pmm.c             ; Page allocator (which RAM is free)
-│   ├── memory.c          ; Heap allocator + string/memory utilities
+│   ├── memory.c          ; Heap allocator
 │   ├── paging.c          ; Virtual memory, one address space per program
 │   ├── task.c            ; Multitasking
 │   ├── syscall.c         ; System calls (int 0x80)
@@ -71,16 +81,15 @@ MiniOS/
 │   ├── power.c           ; Power off for QEMU and VirtualBox
 │   ├── keyboard.c        ; PS/2 keyboard IRQ1 driver
 │   ├── mouse.c           ; PS/2 IntelliMouse IRQ12 driver
-│   ├── editor.c          ; MiniEdit text editor interface
-│   ├── shell.c           ; Interactive command shell
 │   ├── ata.c             ; IDE hard disk driver
 │   ├── fat.c             ; FAT16 filesystem on the disk
 │   ├── ramfs.c           ; Filesystem in RAM, used without a disk
 │   └── filesystem.c      ; Common file functions on top of fat.c / ramfs.c
-├── user/                 ; Programs for /bin and their small library
+├── lib/                  ; Code shared by the kernel and the programs (drawing, font, text, paths)
+├── user/                 ; Programs for /bin and their small library: shell, editor, apps
 ├── include/              ; Header files for all modules
 ├── grub/
-│   └── grub.cfg          ; GRUB menu entry
+│   └── grub.cfg          ; GRUB menu entries
 ├── tools/                ; Scripts that create and fill the disk image
 ├── tests/boot_test.py    ; Automatic boot test (runs on every push)
 ├── linker.ld             ; Linker script (kernel at 1 MiB)
@@ -110,11 +119,23 @@ Run the install script. It works on Ubuntu/Debian and macOS:
 make run
 ```
 
-MiniOS will boot in a QEMU window and present a shell prompt. The virtual machine gets 32 MB of RAM; to change that:
+MiniOS boots to its desktop in a QEMU window, with a terminal open. If QEMU captures your mouse, Ctrl+Alt+G releases it. The virtual machine gets 32 MB of RAM; to change that:
 
 ```bash
 make run RAM=128M
 ```
+
+For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The menu shows for one second; press an arrow key to stop it. With very little RAM (8 MB), MiniOS shows one full-screen terminal instead of the desktop.
+
+### Using the desktop
+
+- Open an app with its button at the bottom left.
+- Drag a window by its title bar. Close it with the red button or Alt+F4.
+- Switch windows with a click or Alt+Tab.
+- Scroll a terminal with the mouse wheel.
+- Closing a terminal also stops the programs you started in it.
+- If a program does not react to the close button, click it again to stop the program.
+- In Files, double-click or Enter opens an item and Backspace goes up. Programs start, other files open in the editor.
 
 ### Your disk
 
@@ -140,7 +161,7 @@ Not tested yet. VirtualBox needs the disk in its own format:
 VBoxManage convertfromraw disk/minios.img minios.vdi --format VDI
 ```
 
-Create a VM of type "Other/Unknown (32-bit)", attach `minios.vdi` to the **IDE** controller as primary master and `iso/minios.iso` as the CD drive, and boot from the CD.
+Create a VM of type "Other/Unknown (32-bit)", attach `minios.vdi` to the **IDE** controller as primary master and `iso/minios.iso` as the CD drive, and boot from the CD. The mouse must be set to PS/2 (System > Motherboard > Pointing Device).
 
 ### 3. Manual tool verification
 
@@ -169,7 +190,7 @@ grub-mkrescue --version
 
 ## Shell Commands
 
-Once MiniOS boots, you'll see a `>` prompt. Available commands:
+Every terminal shows a `>` prompt. Available commands:
 
 ```text
 cmds          — show this list
@@ -213,6 +234,7 @@ sysinfo       — diagnostic dashboard
 whoiam        — prints current active user (root)
 rst           — triggers system soft reboot
 bye           — powers off the virtual machine
+exit          — closes this shell and its window
 disk          — where files are stored, size and free space
 dtree         — prints nested folder hierarchy visual tree
 ref [cmd]     — show help for one command
@@ -265,9 +287,13 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `guess` | Guess-the-number game |
 | `bigfile [file] [KB]` | Writes a large file and checks it |
 | `spin` | Never ends; shows that multitasking works |
+| `files` | File manager (window) |
+| `clock` | Clock and date in UTC (window) |
+| `snake` | Snake game (window) |
+| `shell`, `edit` | The shell and MiniEdit are programs, too |
 | `crash [how]` | Crashes on purpose; shows that memory protection works |
 
-To write your own, add `user/name.c` with a normal `main()` and run `make run`. The available functions are in [user/lib.h](user/lib.h). See the [developer guide](DEVELOPER_GUIDE.md).
+To write your own, add `user/name.c` with a normal `main()` and run `make run`. The available functions are in [user/lib.h](user/lib.h) and, for windows, [user/window.h](user/window.h). See the [developer guide](DEVELOPER_GUIDE.md).
 
 ---
 
@@ -310,7 +336,7 @@ qemu-system-i386 -cdrom iso/minios.iso -d int,cpu_reset -no-reboot
 | v0.4 | Interactive shell with 4 commands |
 | v0.5 | Heap allocator (kmalloc/kfree) + `mem` |
 | v1.0 | In-memory filesystem + `create/write/read/ls` |
-| next | All RAM, disk, multitasking, memory protection, programs |
+| next | All RAM, disk, multitasking, memory protection, programs, desktop with apps |
 
 ---
 
@@ -327,3 +353,5 @@ qemu-system-i386 -cdrom iso/minios.iso -d int,cpu_reset -no-reboot
 ## License
 
 MIT — build it, break it, learn from it.
+
+The font in `lib/font.c` is Spleen 8x16 by Frederic Cambus, under the BSD 2-Clause licence (text in that file).

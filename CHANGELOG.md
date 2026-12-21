@@ -7,12 +7,17 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 ## [Unreleased]
 
 ### Added
+- Desktop in 1024x768: windows you can move and close, taskbar, mouse pointer, Alt+Tab and Alt+F4.
+- Apps: Terminal, Files, Clock and Snake.
+- Programs can open windows, draw in them and receive keys and clicks.
+- Text mode as a second entry in the GRUB menu.
+- `exit` closes a shell and its window.
 - All RAM given to the virtual machine is used (up to 2 GB). The heap grows as needed.
 - Hard disk: files are stored on a FAT16 disk image and survive a reboot. Without a disk, MiniOS keeps files in RAM as before.
 - No more limits of 32 files and 256 bytes per file.
-- Multitasking: programs run at the same time as the shell.
+- Multitasking: programs run at the same time as the shell, also while the disk is busy.
 - Memory protection: a program that crashes is ended; the system keeps running.
-- Programs are loaded from `/bin` on the disk: `hello`, `counter`, `guess`, `bigfile`, `spin`, `crash`. Sources are in `user/`.
+- Programs are loaded from `/bin` on the disk: `hello`, `counter`, `guess`, `bigfile`, `spin`, `crash`, and the apps above. Sources are in `user/`.
 - New commands `run`, `tasks` and `kill`; Ctrl+C stops the running program.
 - `make disk` and `make newdisk`.
 - `bootstrap.sh` supports Ubuntu/Debian, and Linux builds work with the system `gcc`.
@@ -23,11 +28,13 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - MiniEdit: move the cursor with the arrow keys, insert and delete anywhere, status row with position and file size.
 
 ### Changed
+- The shell and MiniEdit are normal programs outside the kernel. If the shell crashes, a new one starts.
 - `memo` shows RAM and heap use, `disk` shows the storage in use and its free space.
 - Paths may contain `.`, `..` and repeated slashes; `goto ..` works from `/root`.
 - MiniEdit keeps your text and asks what to do if a file cannot be saved.
 
 ### Fixed
+- Numpad Enter and Numpad `/` work.
 - Caps Lock now affects letters only; digits and symbols are unchanged.
 - `calc`, `todo add` and `notes view` no longer write past their buffers on long input.
 - `calc` handles negative numbers and reports overflow and invalid input.

@@ -125,6 +125,7 @@ C_SRCS := \
     kernel/power.c      \
     kernel/keyboard.c   \
     kernel/mouse.c      \
+    kernel/pci.c        \
     kernel/ata.c        \
     kernel/fat.c        \
     kernel/ramfs.c      \

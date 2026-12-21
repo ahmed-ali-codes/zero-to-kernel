@@ -4,49 +4,33 @@ This document provides function signatures, descriptions, parameters, return val
 
 ---
 
-## 1. VGA Screen Driver (`screen.h`)
+## 1. Terminals and Drawing (`terminal.h`, `draw.h`)
 
-Declared in [screen.h](include/screen.h). All functions print to the VGA memory buffer at `0xB8000`.
-
-### `terminal_init`
-```c
-void terminal_init(void);
-```
-- **Description**: Initializes the VGA text terminal. Clears memory buffers, sets default colors to light grey text on a black background, and sets the hardware cursor to `(0, 0)`.
-
-### `terminal_clear`
-```c
-void terminal_clear(void);
-```
-- **Description**: Clears the display screen by filling the 80x25 characters with blank characters (' ') with current color attributes.
-
-### `terminal_putchar`
+### Terminal output
 ```c
 void terminal_putchar(char c);
-```
-- **Description**: Prints a single character `c` to the screen at the current cursor position. Handles special control characters:
-  - `\n`: Carriage return and moves cursor to the next line.
-  - `\t`: Advances to the next 8-column tab stop.
-  - `\b` (Backspace): Moves the cursor back one slot.
-  - Auto-scrolls the screen if printing reaches the bottom row.
-
-### `terminal_writestring`
-```c
 void terminal_writestring(const char *str);
-```
-- **Description**: Writes a null-terminated ASCII string to the console.
-- **Parameters**: 
-  - `str`: Pointer to the string character buffer.
-
-### `terminal_printf`
-```c
 void terminal_printf(const char *fmt, ...);
+void terminal_setcolor(vga_color_t fg, vga_color_t bg);
+void terminal_clear(void);
 ```
-- **Description**: Prints a formatted string to the console. Supported formats:
-  - `%s`: Character string.
-  - `%d` / `%u`: Signed and unsigned integers.
-  - `%x`: Hexadecimal format.
-  - `%c`: Individual character.
+- **Description**: Print to the terminal of the running task, whether it is in a window or on the text screen. `\n`, `\t` and `\b` work as usual, and the terminal scrolls at the bottom. `terminal_printf` supports `%s`, `%d`, `%u`, `%x` and `%c`.
+
+### `terminal_read_key`
+```c
+int terminal_read_key(void);
+```
+- **Description**: Waits for a key while other tasks run.
+- **Return**: The character, or a code from [keys.h](include/keys.h) for keys such as arrows. A negative error if another program has the keyboard, `0` if the task is being stopped.
+
+### Drawing (kernel and programs)
+```c
+void draw_rect(const surface_t *s, rect_t r, uint32_t color);
+void draw_border(const surface_t *s, rect_t r, uint32_t color);
+void draw_line(const surface_t *s, int x1, int y1, int x2, int y2, uint32_t color);
+void draw_text(const surface_t *s, int x, int y, const char *text, uint32_t color);
+```
+- **Description**: Draw into a block of pixels in memory. Colours are `0xRRGGBB`. Anything outside the surface is left out, so coordinates need no checks.
 
 ---
 
@@ -87,36 +71,37 @@ void pmm_free_pages(void *addr, uint32_t count);
 
 ---
 
-## 3. Keyboard Input Subsystem (`keyboard.h`)
+## 3. Windows (`window.h`)
 
-Declared in [keyboard.h](include/keyboard.h).
+Declared in [include/window.h](include/window.h). These are the kernel's functions; programs use [user/window.h](user/window.h), see section 7.
 
-### `keyboard_getchar`
+### `window_new` / `window_remove`
 ```c
-char keyboard_getchar(void);
+window_t *window_new(const char *title, int width, int height);
+void window_remove(window_t *w);
 ```
-- **Description**: Waits for a key while other tasks run, then returns the corresponding ASCII character.
-- **Return**: The ASCII code of the key pressed. Handles Arrow keys via special control constants:
-  - `KEY_UP_ARROW` (`0x11`)
-  - `KEY_DOWN_ARROW` (`0x12`)
-  - `KEY_RIGHT_ARROW` (`0x13`)
-  - `KEY_LEFT_ARROW` (`0x14`)
+- **Description**: Opens a window in front, or takes one off the screen.
+- **Return**: `NULL` if there are already 16 windows.
 
-### `keyboard_readline`
+### `window_send`
 ```c
-int keyboard_readline(char *buf, size_t len);
+void window_send(window_t *w, int type, int x, int y, int key, int modifiers);
 ```
-- **Description**: Reads a full line of keyboard input until the user presses Enter (`\n`). Echoes printable characters to the screen. Supports Backspace.
-- **Parameters**:
-  - `buf`: Target character array buffer.
-  - `len`: Capacity of the target buffer.
-- **Return**: Number of characters read (excluding null terminator).
+- **Description**: Queues an event for the program that owns the window.
 
 ---
 
 ## 4. Filesystem (`filesystem.h`)
 
-Declared in [filesystem.h](include/filesystem.h). All paths are absolute; use `fs_resolve` to get one.
+Declared in [filesystem.h](include/filesystem.h). All paths are absolute; use `path_resolve` to get one. Functions return a negative `ERR_` code from [syscall.h](include/syscall.h) if they fail.
+
+### `fs_lock` / `fs_unlock`
+```c
+int fs_lock(void);
+void fs_unlock(void);
+```
+- **Description**: Put every use of the functions below between these two, because other tasks run while the disk is busy.
+- **Return**: `0`, or `-1` if the task was killed while waiting. It then does not have the lock.
 
 ### `fs_init`
 ```c
@@ -125,82 +110,59 @@ const char *fs_init(void);
 - **Description**: Uses the FAT16 disk if there is one, otherwise RAM. Creates `/root` if it is missing.
 - **Return**: Text for the boot screen.
 
-### `fs_resolve`
+### `path_resolve` (`path.h`)
 ```c
-int fs_resolve(const char *cwd, const char *arg, char *out);
+int path_resolve(const char *cwd, const char *arg, char *out);
 ```
-- **Description**: Turns `arg` into an absolute path, relative to `cwd`. Handles `.`, `..` and repeated slashes. `out` holds `FS_MAX_FILENAME` bytes.
-- **Return**: `0` on success, `-1` if the path is too long.
+- **Description**: Turns `arg` into an absolute path, relative to `cwd`. Handles `.`, `..` and repeated slashes. `out` holds `PATH_MAX` bytes.
+- **Return**: `0` on success, negative if the path is too long.
 
 ### `fs_create`
 ```c
-int fs_create(const char *name);
+int fs_create(const char *path, int is_dir);
 ```
-- **Description**: Creates a new empty file.
-- **Parameters**:
-  - `name`: Absolute path of the file (e.g., `/root/notes.txt`).
-- **Return**: `0` on success, `-1` on failure (e.g., the name exists or the disk is full).
-
-### `fs_create_dir`
-```c
-int fs_create_dir(const char *name);
-```
-- **Description**: Creates a new directory.
-- **Return**: `0` on success, `-1` on error.
+- **Description**: Creates an empty file, or a directory if `is_dir` is not 0.
+- **Return**: `0` or an error.
 
 ### `fs_write`
 ```c
-int fs_write(const char *name, const char *data, size_t len);
+int fs_write(const char *path, const void *data, size_t len);
 ```
-- **Description**: Writes contents to a file, replacing its existing contents.
-- **Parameters**:
-  - `name`: Path of the target file.
-  - `data`: Pointer to the source data buffer.
-  - `len`: Length of data to write.
-- **Return**: Number of bytes written, or `-1` on error. The old contents survive a failed write.
+- **Description**: Replaces the contents of a file. The old contents survive a failed write.
+- **Return**: `len` or an error.
 
 ### `fs_read`
 ```c
-int fs_read(const char *name, uint32_t offset, void *buf, size_t len);
+int fs_read(const char *path, uint32_t offset, void *buf, size_t len);
 ```
 - **Description**: Reads up to `len` bytes of a file, starting at `offset`.
-- **Parameters**:
-  - `name`: Path of the target file.
-  - `buf`: Destination memory buffer.
-  - `len`: Size of `buf`.
-- **Return**: Number of bytes read, or `-1` if the file does not exist.
+- **Return**: Number of bytes read or an error.
 
 ### `fs_size` / `fs_load`
 ```c
-int fs_size(const char *name);
-char *fs_load(const char *name, int *size);
+int fs_size(const char *path);
+int fs_load(const char *path, void **data);
 ```
-- **Description**: `fs_size` returns the size in bytes, or `-1` if there is no such file. `fs_load` reads the whole file into new memory and adds a final `\0`; release it with `kfree`.
+- **Description**: `fs_load` reads the whole file into new memory; release it with `kfree`.
+- **Return**: The size in bytes or an error.
+
+### `fs_list`
+```c
+int fs_list(const char *dir, file_info_t *entries, int max);
+```
+- **Description**: Stores up to `max` entries of a directory, unsorted.
+- **Return**: How many entries there are, which may be more than `max`, or an error.
 
 ### `fs_delete`
 ```c
-int fs_delete(const char *name);
+int fs_delete(const char *path);
 ```
 - **Description**: Permanently deletes a file or an empty directory.
-- **Return**: `0` on success, `-1` if the entry is not found, `-2` if the directory is not empty.
+- **Return**: `0` or an error, e.g. `ERR_NOT_EMPTY`.
 
 ---
 
-## 5. MiniEdit Text Editor (`editor.h`)
-
-Declared in [editor.h](include/editor.h).
-
-### `editor_open`
-```c
-void editor_open(const char *filename);
-```
-- **Description**: Launches the fullscreen console text editor (MiniEdit) for the specified file path. Loads content if the file exists, or sets up a new blank buffer. Blocks execution until `ESC` is pressed, which saves changes and returns control to the shell.
-- **Parameters**:
-  - `filename`: Absolute path to open or create.
-
----
-
-## 6. Clock and Power (`rtc.h`, `power.h`)
+## 5. Clock and Power (`rtc.h`, `power.h`)
 
 ### `rtc_read`
 ```c
@@ -217,14 +179,14 @@ void power_off(void);
 
 ---
 
-## 7. Tasks and Programs (`task.h`, `program.h`)
+## 6. Tasks and Programs (`task.h`, `program.h`)
 
 ### `program_start`
 ```c
-int program_start(const char *path, const char *line, const char *cwd);
+int program_start(const char *path, const char *line, const char *cwd, terminal_t *terminal);
 ```
-- **Description**: Loads an ELF program and starts it. `line` is split at spaces into `argv`.
-- **Return**: Task id, or `-1` after printing an error.
+- **Description**: Loads an ELF program and starts it on a terminal. `line` is split at spaces into `argv`.
+- **Return**: Task id or an error.
 
 ### `task_wait` / `task_wake`
 ```c
@@ -242,19 +204,40 @@ int task_kill(int id);
 
 ---
 
-## 8. System Calls (for programs)
+## 7. Functions for Programs
 
-Programs use the functions in [user/lib.h](user/lib.h):
+Functions that return an `int` return a negative error code if they fail; `error_text()` turns it into words. The system calls behind them are listed in [syscall.h](include/syscall.h).
+
+From [user/lib.h](user/lib.h):
 
 | Function | Description |
 |---|---|
 | `exit(code)` | End the program. Returning from `main` does the same |
-| `write(text, length)`, `print(text)` | Print on the screen |
-| `read_key()` | Wait for a key; `-1` in the background |
-| `sleep_ms(ms)` | Pause |
-| `uptime_ms()` | Time since boot |
-| `my_id()` | Own task id |
-| `file_size(path)` | Size in bytes, or `-1` |
-| `read_file(path, offset, buffer, size)` | Number of bytes read, or `-1` |
-| `write_file(path, data, size)` | Create or replace a file; bytes written, or `-1` |
-| `more_memory(bytes)` | New zeroed memory, or `NULL` |
+| `sleep_ms(ms)`, `uptime_ms()`, `my_id()` | Pause, time since boot, own task id |
+| `print(text)`, `printf(format, ...)` | Print on the terminal |
+| `read_key()`, `read_line(buffer, size)` | Wait for input; fails in the background |
+| `clear_screen()`, `set_color(text, background)`, `move_cursor(row, column)`, `put_at(...)` | Full-screen text programs |
+| `file_size(path)`, `file_info(path, info)` | Size and type |
+| `read_file(path, offset, buffer, size)` | Number of bytes read |
+| `load_file(path, &text)` | Whole file in new memory; `free()` it |
+| `write_file(path, data, size)` | Create or replace a file |
+| `create_file(path)`, `make_directory(path)`, `delete_file(path)` | Create and delete |
+| `read_directory(path, &entries)` | Entries sorted by name; `free()` them |
+| `malloc(bytes)`, `free(memory)` | Memory; `NULL` if none is left |
+| `more_memory(bytes)` | New zeroed memory that stays until the program ends |
+| `start_program(path, line)`, `wait_for(id, result)`, `kill(id)` | Other programs |
+| `get_time(time)`, `get_system(info)` | Date and time (UTC), memory and disk |
+| `power_off()`, `restart()` | The virtual machine |
+
+From [user/window.h](user/window.h):
+
+| Function | Description |
+|---|---|
+| `window_open(&w, title, width, height)` | Open a window; fails in text mode |
+| `window_show(&w)`, `window_show_part(&w, part)` | Show what was drawn on `w.surface` |
+| `next_event(&event, timeout_ms)` | `1` for an event, `0` after the time is over; `-1` waits forever |
+| `window_close(&w)` | Close it. Ending the program does the same |
+| `open_terminal(command)` | Open a terminal window that runs a command |
+| `draw_centered(...)`, `draw_button(...)` | Text in the middle of a rectangle, buttons |
+
+Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`.

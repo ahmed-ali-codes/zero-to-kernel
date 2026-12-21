@@ -355,6 +355,47 @@ def test_windows(vm):
     assert "[2]" not in vm.run("tasks")
 
 
+def test_resize(vm):
+    """Resize and minimize a terminal, then a window that a program draws."""
+    boot(vm)
+    vm.wait_for_color((500, 30), BLUE)
+    vm.click(681, 200, to=(880, 200))               # the right border
+    vm.wait_for_color((800, 30), BLUE)
+    vm.click(300, 433, to=(300, 230))               # the bottom border
+    vm.wait_for_color((300, 400), vm.colors((20, 400))[0])
+    text = "abcdefghij" * 10                        # longer than a row used to be
+    vm.type("wrt " + text)
+    for _ in range(3):
+        vm.key("left")
+    vm.key("backspace")
+    vm.type("G\n")
+    vm.wait_for(text[:-4] + "Ghij\n" + re.escape(PROMPT))
+
+    vm.type("edit big.txt\n")                       # a full-screen program notices it
+    vm.wait_for("MiniEdit")
+    time.sleep(0.5)
+    vm.click(874, 200, to=(700, 200))
+    vm.wait_for("MiniEdit")
+    vm.key("esc")
+    vm.wait_for(re.escape(PROMPT))
+
+    vm.click(350, 752)                              # its button in the taskbar
+    vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
+    vm.click(350, 752)
+    vm.wait_for_color((500, 30), BLUE)
+    vm.click(662, 36)                               # its own button
+    vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
+
+    vm.click(*BUTTONS["Clock"])
+    vm.wait_for_color((200, 60), BLUE)
+    face = (0xF4, 0xF1, 0xEA)
+    vm.wait_for_color((195, 104), face)
+    vm.click(290, 328, to=(690, 728))               # the bottom right corner
+    vm.wait_for_color((432, 133), face)
+    vm.key("alt-f4")
+    vm.wait_for_color((432, 133), vm.colors((20, 133))[0])
+
+
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
@@ -468,6 +509,7 @@ TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
               test_editor_holds_output, test_power_off]
 DESKTOP_TESTS = [test_windows, test_apps, test_files_app, test_crashing_window,
                  test_power_off]
+RESIZE_TESTS = [test_resize, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
@@ -539,14 +581,18 @@ def main():
             disk = new_disk(workdir, "desktop.img", programs)
             return machine("desktop", DESKTOP_TESTS, disk=disk)
 
+        def resize():
+            disk = new_disk(workdir, "resize.img", programs)
+            return machine("resize", RESIZE_TESTS, disk=disk)
+
         def text_mode():
             return machine("text", TEXT_TESTS, kernel=kernel)
 
         def little_ram():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
-        groups = [desktop, files, ram, run_programs, tasks, no_disk, text_mode,
-                  little_ram]
+        groups = [desktop, resize, files, ram, run_programs, tasks, no_disk,
+                  text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

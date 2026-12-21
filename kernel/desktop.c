@@ -15,6 +15,7 @@
 #include "../include/pmm.h"
 #include "../include/program.h"
 #include "../include/rtc.h"
+#include "../include/settings.h"
 #include "../include/task.h"
 #include "../include/timer.h"
 #include "../include/window.h"
@@ -25,11 +26,11 @@
 #define MINIMUM_KB     2048              /* RAM to leave for programs */
 #define SCROLL_LINES   3
 
-#define COLOR_TOP      0x1B2A41          /* of the background */
-#define COLOR_BOTTOM   0x3F6B7D
+#define COLOR_TOP      settings.background_top
+#define COLOR_BOTTOM   settings.background_bottom
 #define COLOR_BAR      0x1A2029
 #define COLOR_BUTTON   0x323D4B
-#define COLOR_ACTIVE   0x2F6FDE
+#define COLOR_ACTIVE   settings.accent
 #define COLOR_INACTIVE 0x5A6472
 #define COLOR_FRAME    0x11161C
 #define COLOR_BORDER   0x3A4452
@@ -87,6 +88,7 @@ static const struct {
     {"Notepad", "notepad"},
     {"Clock", "clock"},
     {"Snake", "snake"},
+    {"Settings", "settings"},
 };
 #define LAUNCHERS     ((int)(sizeof(launchers) / sizeof(launchers[0])))
 #define GAP           6
@@ -153,6 +155,12 @@ static void update_clock(void) {
     if (strcmp(now, clock_text) == 0) return;
     strcpy(clock_text, now);
     desktop_redraw(clock_area());
+}
+
+void desktop_settings_changed(void) {
+    if (!running) return;
+    clock_text[0] = '\0';                /* the main loop reads the time at once */
+    desktop_redraw(rect(0, 0, screen.width, screen.height));
 }
 
 /* --------------------------------------------------------------------------
@@ -228,7 +236,7 @@ static int blend(int from, int to, int at, int of) {
 static void draw_background(void) {
     int bottom = screen.height;
     for (int y = screen.clip.y; y < screen.clip.y + screen.clip.height; y++) {
-        int red   = blend(COLOR_TOP >> 16, COLOR_BOTTOM >> 16, y, bottom);
+        int red   = blend((int)(COLOR_TOP >> 16), (int)(COLOR_BOTTOM >> 16), y, bottom);
         int green = blend(COLOR_TOP >> 8 & 0xFF, COLOR_BOTTOM >> 8 & 0xFF, y, bottom);
         int blue  = blend(COLOR_TOP & 0xFF, COLOR_BOTTOM & 0xFF, y, bottom);
         draw_rect(&screen, rect(0, y, screen.width, 1), (uint32_t)(red << 16 | green << 8 | blue));

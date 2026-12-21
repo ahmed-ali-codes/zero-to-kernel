@@ -66,7 +66,9 @@
 #define SYS_TASKS      24   /* (task_info_t *, max)         number of tasks    */
 
 /* The machine */
-#define SYS_TIME       25   /* (rtc_time_t *)               date and time      */
+#define SYS_TIME       25   /* (rtc_time_t *)               date and time in
+                                                            the time zone of
+                                                            the settings       */
 #define SYS_SYSTEM     26   /* (system_info_t *)            memory and disk    */
 #define SYS_POWER      27   /* (POWER_OFF or POWER_RESTART)                    */
 
@@ -105,7 +107,14 @@
                                                             48000 per second.
                                                             Waits if more than
                                                             170 ms are queued  */
-#define SYS_VOLUME        39   /* (0 to 100, or -1)         the volume         */
+#define SYS_VOLUME        39   /* (0 to 100, or -1)         the volume; not kept
+                                                            after a restart    */
+
+/* What the user has chosen */
+#define SYS_SETTINGS      40   /* (settings_t *)            read them          */
+#define SYS_CHANGE        41   /* (settings_t *, save)      use these; save = 1
+                                                            keeps them after a
+                                                            restart            */
 
 #define POWER_OFF      0
 #define POWER_RESTART  1
@@ -183,6 +192,19 @@ typedef struct {
     uint8_t  minute;                /* 0-59 */
     uint8_t  second;                /* 0-59 */
 } rtc_time_t;
+
+#define SETTINGS_FILE  "/settings.txt"
+#define MAX_TIME_ZONE  (14 * 60)
+
+typedef struct {
+    int      volume;                /* 0-100 */
+    int      time_zone;             /* minutes ahead of UTC; negative = behind */
+    uint32_t background_top;        /* colours of the desktop, 0xRRGGBB */
+    uint32_t background_bottom;
+    uint32_t accent;                /* the active window */
+} settings_t;
+
+#define SETTINGS_DEFAULT  {70, 0, 0x1B2A41, 0x3F6B7D, 0x2F6FDE}
 
 typedef struct {
     uint32_t ram_kb, ram_free_kb;

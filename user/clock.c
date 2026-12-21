@@ -1,4 +1,4 @@
-/* clock — an analog clock in a window (UTC, like the "date" command) */
+/* clock — an analog clock in a window (the time zone is in Settings) */
 
 #include "window.h"
 

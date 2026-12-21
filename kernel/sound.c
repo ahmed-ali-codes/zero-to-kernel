@@ -12,7 +12,7 @@
 #include "../include/memory.h"
 #include "../include/pci.h"
 #include "../include/pic.h"
-#include "../include/syscall.h"
+#include "../include/settings.h"
 #include "../include/task.h"
 
 #define PCI_MULTIMEDIA    0x04
@@ -55,7 +55,6 @@ static uint16_t mixer = 0, card = 0;   /* first ports; 0 = no card */
 static int      running = 0;
 static uint32_t next_buffer;           /* the next one to fill */
 static int      silent_ticks;
-static int      volume = 70;
 
 /* One for each task that plays something */
 #define CHANNELS   4
@@ -119,7 +118,7 @@ static int fill(int16_t *out) {
         if (count) any = 1;
         if (count) task_wake(c);
     }
-    for (int i = 0; i < FRAMES * 2; i++) out[i] = (int16_t)limit(sum[i] * volume / 100);
+    for (int i = 0; i < FRAMES * 2; i++) out[i] = (int16_t)limit(sum[i] * settings.volume / 100);
     return any;
 }
 
@@ -207,8 +206,8 @@ int sound_play(const int16_t *frames, uint32_t count) {
 
 int sound_volume(int percent) {
     if (!card) return ERR_NO_SOUND;
-    if (percent >= 0) volume = percent > 100 ? 100 : percent;
-    return volume;
+    if (percent >= 0) settings.volume = percent > 100 ? 100 : percent;
+    return settings.volume;
 }
 
 void sound_task_ended(int task, int now) {

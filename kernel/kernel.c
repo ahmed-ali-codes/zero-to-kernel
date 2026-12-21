@@ -33,6 +33,7 @@
 #include "../include/keyboard.h"
 #include "../include/mouse.h"
 #include "../include/filesystem.h"
+#include "../include/settings.h"
 #include "../include/sound.h"
 #include "../include/timer.h"
 
@@ -161,6 +162,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     /* 11. Filesystem */
     ok(fs_init());
     if (!fs_on_disk()) program_copy_builtins();
+    settings_load();
 
     /* Boot complete */
     terminal_writestring("\n");

@@ -48,4 +48,7 @@ void desktop_key(char key, int modifiers);
 /* Movement to the right and down, wheel towards the user */
 void desktop_mouse(int dx, int dy, int wheel, int left_button);
 
+/* The colours or the time zone may be different now */
+void desktop_settings_changed(void);
+
 #endif /* DESKTOP_H */

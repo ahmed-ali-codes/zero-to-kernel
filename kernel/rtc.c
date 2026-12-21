@@ -2,12 +2,14 @@
  * kernel/rtc.c — CMOS Real-Time Clock Driver
  *
  * Purpose : Reads the date and time from the CMOS clock through ports 0x70
- *           (register select) and 0x71 (data).
+ *           (register select) and 0x71 (data). The clock is expected to be in
+ *           UTC, as in QEMU; the time zone comes from the settings.
  * ============================================================================ */
 
 #include "../include/rtc.h"
 #include "../include/memory.h"  /* memcmp */
 #include "../include/pic.h"     /* inb / outb */
+#include "../include/settings.h"
 
 #define CMOS_ADDRESS  0x70
 #define CMOS_DATA     0x71
@@ -53,6 +55,41 @@ static int read_raw(uint8_t raw[6]) {
     return 0;
 }
 
+static int days_in_month(int year, int month) {
+    if (month == 2) return year % 4 == 0 && (year % 100 || year % 400 == 0) ? 29 : 28;
+    return month == 4 || month == 6 || month == 9 || month == 11 ? 30 : 31;
+}
+
+/* Less than a day, forwards or backwards */
+static void add_minutes(rtc_time_t *t, int minutes) {
+    int day = t->day, month = t->month, year = t->year;
+    minutes += t->hour * 60 + t->minute;
+    if (minutes < 0) {
+        minutes += 24 * 60;
+        if (--day == 0) {
+            if (--month == 0) {
+                month = 12;
+                year--;
+            }
+            day = days_in_month(year, month);
+        }
+    } else if (minutes >= 24 * 60) {
+        minutes -= 24 * 60;
+        if (++day > days_in_month(year, month)) {
+            day = 1;
+            if (++month > 12) {
+                month = 1;
+                year++;
+            }
+        }
+    }
+    t->hour   = (uint8_t)(minutes / 60);
+    t->minute = (uint8_t)(minutes % 60);
+    t->day    = (uint8_t)day;
+    t->month  = (uint8_t)month;
+    t->year   = (uint16_t)year;
+}
+
 int rtc_read(rtc_time_t *out) {
     uint8_t raw[6], check[6];
 
@@ -82,5 +119,6 @@ int rtc_read(rtc_time_t *out) {
     out->day    = raw[3];
     out->month  = raw[4];
     out->year   = (uint16_t)(2000 + raw[5]);   /* the clock stores two digits */
+    add_minutes(out, settings.time_zone);
     return 0;
 }

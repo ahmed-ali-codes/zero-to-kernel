@@ -17,6 +17,7 @@
 #include "../include/power.h"
 #include "../include/program.h"
 #include "../include/rtc.h"
+#include "../include/settings.h"
 #include "../include/sound.h"
 #include "../include/task.h"
 #include "../include/terminal.h"
@@ -289,6 +290,15 @@ static int system_call(const registers_t *r) {
         case SYS_PASTE:        return sys_paste(r->ebx, r->ecx);
         case SYS_SOUND:        return sys_sound(r->ebx, r->ecx);
         case SYS_VOLUME:       return sound_volume((int)r->ebx);
+        case SYS_SETTINGS:
+            if (!writable(r->ebx, sizeof(settings_t))) return ERR_FAILED;
+            *(settings_t *)r->ebx = settings;
+            return 0;
+        case SYS_CHANGE: {
+            if (!readable(r->ebx, sizeof(settings_t))) return ERR_FAILED;
+            settings_t wanted = *(const settings_t *)r->ebx;
+            return settings_change(&wanted, r->ecx != 0);
+        }
         case SYS_TERMINAL:     return sys_terminal(r->ebx);
 
         case SYS_TIME:

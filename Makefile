@@ -124,6 +124,7 @@ C_SRCS := \
     kernel/pic.c        \
     kernel/timer.c      \
     kernel/rtc.c        \
+    kernel/settings.c   \
     kernel/power.c      \
     kernel/keyboard.c   \
     kernel/mouse.c      \

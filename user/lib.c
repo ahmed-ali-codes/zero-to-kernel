@@ -47,6 +47,8 @@ int      kill(int id)                       { return CALL(SYS_KILL, id, 0, 0, 0)
 int      list_tasks(task_info_t *tasks, int max)  { return CALL(SYS_TASKS, tasks, max, 0, 0); }
 
 int      get_time(rtc_time_t *time)         { return CALL(SYS_TIME, time, 0, 0, 0); }
+int      get_settings(settings_t *s)         { return CALL(SYS_SETTINGS, s, 0, 0, 0); }
+int      change_settings(const settings_t *s, int save) { return CALL(SYS_CHANGE, s, save, 0, 0); }
 int      get_system(system_info_t *info)    { return CALL(SYS_SYSTEM, info, 0, 0, 0); }
 void     power_off(void)                    { CALL(SYS_POWER, POWER_OFF, 0, 0, 0); }
 void     restart(void)                      { CALL(SYS_POWER, POWER_RESTART, 0, 0, 0); }
@@ -148,6 +150,17 @@ int read_line(char *buffer, size_t size) {
     }
     buffer[length] = '\0';
     return (int)length;
+}
+
+void zone_text(char *text, int zone) {
+    int minutes = zone < 0 ? -zone : zone;
+    strcpy(text, "UTC");
+    if (!zone) return;
+    strcat(text, zone < 0 ? "-" : "+");
+    itoa(minutes / 60, text + strlen(text), 10);
+    if (minutes % 60 == 0) return;
+    strcat(text, minutes % 60 < 10 ? ":0" : ":");
+    itoa(minutes % 60, text + strlen(text), 10);
 }
 
 int to_number(const char *text) {

@@ -1,4 +1,4 @@
-/* volume [0-100] — show or set the volume */
+/* volume [0-100] — show or set the volume. It is kept after a restart. */
 
 #include "lib.h"
 
@@ -15,6 +15,12 @@ int main(int argc, char **argv) {
     if (result < 0) {
         printf("volume: %s.\n", error_text(result));
         return 1;
+    }
+    if (percent >= 0) {
+        settings_t settings;
+        int error = get_settings(&settings);
+        if (error == 0) error = change_settings(&settings, 1);
+        if (error < 0) printf("volume: could not be saved: %s.\n", error_text(error));
     }
     printf("Volume: %d%%\n", result);
     return 0;

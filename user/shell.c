@@ -416,8 +416,11 @@ static void cmd_date(void) {
     print("\nError: could not read the clock.\n");
     return;
   }
-  printf("\nSystem Date: %d-%02d-%02d %02d:%02d:%02d UTC\n", t.year,
-                  t.month, t.day, t.hour, t.minute, t.second);
+  settings_t settings;
+  char zone[12] = "";
+  if (get_settings(&settings) == 0) zone_text(zone, settings.time_zone);
+  printf("\nSystem Date: %d-%02d-%02d %02d:%02d:%02d %s\n", t.year,
+                  t.month, t.day, t.hour, t.minute, t.second, zone);
 }
 
 static void cmd_alive(void) {

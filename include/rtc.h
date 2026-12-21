@@ -3,6 +3,7 @@
  *
  * Purpose : Reads the current date and time from the battery-backed clock.
  *           QEMU keeps this clock in UTC by default.
+ *           The result is in the time zone the user has chosen.
  * ============================================================================ */
 
 #ifndef RTC_H

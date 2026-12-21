@@ -5,8 +5,8 @@
 
 #include "window.h"
 
-#define WIDTH       560
-#define HEIGHT      420
+#define WIDTH       window.surface.width
+#define HEIGHT      window.surface.height
 #define TOOLBAR     36
 #define PATH_LINE   24
 #define ROW         20
@@ -312,11 +312,12 @@ static void scroll(int steps) {
 int main(int argc, char **argv) {
     char start[PATH_MAX];
     if (argc < 2 || path_resolve("/", argv[1], start) < 0) strcpy(start, "/");
-    int result = window_open(&window, "Files", WIDTH, HEIGHT);
+    int result = window_open(&window, "Files", 560, 420);
     if (result < 0) {
         printf("files: %s.\n", error_text(result));
         return 1;
     }
+    window_resizable(&window, 320, 200);
     go_to(start, NULL);
 
     for (;;) {
@@ -334,6 +335,11 @@ int main(int argc, char **argv) {
             continue;
         }
         if (event.type == EVENT_CLOSE) return 0;
+        if (event.type == EVENT_RESIZE) {
+            window_resized(&window, &event);
+            keep_in_view();
+            continue;
+        }
         message[0] = '\0';
         if (event.type == EVENT_KEY) press_key(event.key);
         if (event.type == EVENT_MOUSE_DOWN) click(event.x, event.y);

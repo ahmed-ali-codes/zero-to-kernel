@@ -28,6 +28,11 @@ typedef struct {
 int  window_open(window_t *w, const char *title, int width, int height);
 void window_close(window_t *w);
 
+/* Let the user change the size, but not below this. From then on, call
+ * window_resized() for every EVENT_RESIZE and draw everything again. */
+void window_resizable(window_t *w, int min_width, int min_height);
+void window_resized(window_t *w, const event_t *event);
+
 /* Show what has been drawn, everywhere or in one place */
 void window_show(window_t *w);
 void window_show_part(window_t *w, rect_t part);

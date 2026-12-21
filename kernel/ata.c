@@ -57,6 +57,7 @@
 #define DMA_TO_MEMORY   0x08
 #define DMA_ERROR       0x02
 #define DMA_FINISHED    0x04
+#define MAX_DMA_ERRORS  3          /* then do without it */
 #define DMA_SUPPORTED   0x0100     /* in word 49 of what the disk says about itself */
 
 static uint16_t base    = 0;       /* 0 = no disk */
@@ -65,6 +66,7 @@ static uint8_t  slave   = 0;
 static uint32_t sectors = 0;
 static uint16_t dma     = 0;       /* first port of the DMA controller, 0 = none */
 static int      disk_can_dma = 0;
+static int      dma_errors   = 0;
 
 /* The parts of memory to move. None may cross a 64 KiB border; ours are at
  * most one page. The list itself may not cross one either. */
@@ -253,12 +255,13 @@ static int move_pio(uint32_t lba, uint32_t count, uint8_t *p, int to_memory) {
     return to_memory ? 0 : wait_ready(0);
 }
 
-/* Bring the disk back after an error and do without DMA from now on */
-static void give_up_dma(void) {
-    dma = 0;
-    outb(control, CONTROL_NO_IRQ | CONTROL_RESET);
+/* Bring the disk back after a failed DMA command */
+static void recover(void) {
+    if (++dma_errors == MAX_DMA_ERRORS) dma = 0;
+    uint8_t normal = dma ? 0 : CONTROL_NO_IRQ;
+    outb(control, normal | CONTROL_RESET);
     settle();
-    outb(control, CONTROL_NO_IRQ);
+    outb(control, normal);
     for (int i = 0; i < 1000; i++) settle();
     wait_ready(0);
 }
@@ -272,7 +275,7 @@ static int move(uint32_t lba, uint32_t count, uint8_t *p, int to_memory) {
         uint32_t n = count < MAX_PER_COMMAND ? count : MAX_PER_COMMAND;
         int use_dma = dma && (uint32_t)p % 2 == 0;     /* it needs even addresses */
         if (use_dma && move_dma(lba, n, p, to_memory) < 0) {
-            give_up_dma();
+            recover();
             use_dma = 0;
         }
         if (!use_dma && move_pio(lba, n, p, to_memory) < 0) return -1;

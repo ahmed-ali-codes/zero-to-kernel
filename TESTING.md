@@ -13,13 +13,13 @@ CPU Architecture : x86 (i386/i686 target)
 Physical Memory  : 32 MiB by default (`make run RAM=...`)
 Hard Disk        : FAT16 image, 64 MiB by default
 Emulation Host   : QEMU emulator (v8.0 or later recommended)
-Video Output     : Standard VGA Display (VGA text buffer at 0xB8000)
+Video Output     : 1024x768 in 32-bit colour, or VGA text mode
 Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
 ```
 
 ### Automatic boot test
 
-`make test` boots the ISO in several virtual machines at once, types commands and checks the replies. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking and Ctrl+C, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
+`make test` boots the ISO in several virtual machines at once, types commands, uses the mouse and checks the replies and the screen. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking, Ctrl+C, windows, the apps, text mode and a machine with 8 MB of RAM, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
 
 ---
 
@@ -28,8 +28,8 @@ Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
 Ensure the boot sequence runs correctly by verifying the boot sequence output:
 
 1. **Clean compilation**: Verify that running `make clean && make` finishes with no compiler warnings or linker errors.
-2. **Launch Time**: Run `make run`. The QEMU window must load the GRUB kernel and display the console shell prompt within **3 seconds**.
-3. **Subsystem Logs**: Ensure each initialization block prints `[ OK ]` on the splash screen:
+2. **Launch Time**: Run `make run`. The QEMU window must load the GRUB kernel and display the desktop with a shell prompt within a few seconds.
+3. **Subsystem Logs**: Ensure each initialization block prints `[ OK ]`. The desktop covers these lines quickly; they stay on the screen in text mode:
    - `[ OK ] Memory manager (32 MB RAM)`
    - `[ OK ] CPU tables (GDT, IDT, PIC)`
    - `[ OK ] Memory protection (paging)`
@@ -98,3 +98,16 @@ Files must still be there after `bye` and another `make run`.
 2. `tasks` lists both. `kill 1` stops `spin`.
 3. Run `spin` without `&` and press Ctrl+C.
 4. Run `crash null`, `crash kernel` and `crash stack`. Each must end with a "crashed" message and return to the prompt.
+5. Run `kill` with the id of the shell from `tasks`. The terminal must say "Starting a new shell." and show a new prompt.
+
+---
+
+## 7. Desktop
+
+1. Drag the terminal by its title bar, also partly off the screen and back. Nothing may be left behind.
+2. Open Files, Clock and Snake from the taskbar. Alt+Tab switches between them, Alt+F4 closes the front one.
+3. The clock shows the same time as `date`.
+4. In Files, make a folder, open it, go back up, and delete it. Double-click a text file: it opens in the editor.
+5. Run `crash window`. Its window must disappear and the desktop must keep working.
+6. Close a terminal in which `spin &` runs, then check with `tasks` in a new terminal that `spin` is gone.
+7. Boot "MiniOS v1.0 (text mode)" from the GRUB menu. The shell must work, and `clock` must report that there are no graphics.

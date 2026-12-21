@@ -31,7 +31,7 @@ make
 # 2. Build the ISO and launch in QEMU immediately
 make run
 
-# 3. Boot without a window and check the shell automatically
+# 3. Boot without a window and check everything automatically
 make test
 
 # 4. Clean all build caches and targets
@@ -51,7 +51,29 @@ make clean
 2. Run `make run`. The Makefile finds the file, builds it and copies it to `/bin`.
 3. Type `name` in MiniOS.
 
-Programs have no C library, only the functions in [user/lib.h](user/lib.h). `float` and `double` are not supported. The stack is 64 KB; use `more_memory()` for large data.
+Programs have no C library, only the functions in [user/lib.h](user/lib.h). `float` and `double` are not supported. The stack is 64 KB; use `malloc()` for large data.
+
+### Writing a program with a window
+
+```c
+#include "window.h"
+
+int main(void) {
+    window_t w;
+    event_t  e;
+    int error = window_open(&w, "Hello", 200, 100);
+    if (error < 0) {
+        printf("No window: %s\n", error_text(error));
+        return 1;
+    }
+    draw_text(&w.surface, 20, 40, "Hello!", 0xFFFFFF);
+    window_show(&w);
+    while (next_event(&e, -1) > 0 && e.type != EVENT_CLOSE) { }
+    return 0;
+}
+```
+
+Drawing functions are in [include/draw.h](include/draw.h). [user/clock.c](user/clock.c) is a short complete example, [user/snake.c](user/snake.c) a longer one. To put an app in the taskbar, add it to the list of launchers in `kernel/desktop.c`.
 
 To add a system call: give it a number in `include/syscall.h`, handle it in `kernel/syscall.c` and add a function to `user/lib.c`. Check every address a program passes with `paging_allowed()` before using it.
 
@@ -100,7 +122,7 @@ Inside the GDB command line, hook onto the emulator:
 |---|---|
 | `info registers` | Show contents of EAX, EBX, ECX, EDX, CR0, CR3, etc. |
 | `x/10i $eip` | Disassemble next 10 assembly instructions at the instruction pointer. |
-| `x/4xw 0xB8000` | Inspect memory-mapped VGA screen buffers. |
+| `x/4xw 0xB8000` | Inspect the VGA text buffer (text mode only). |
 | `step` / `next` | Single-step execution (step into vs step over). |
 | `layout asm` / `layout src` | Enable visual split views for assembly and source code. |
 
@@ -122,4 +144,6 @@ When modifying the kernel or adding drivers, adhere to these guidelines:
    void *kmalloc(size_t size);
    ```
 3. **Hardware Boundaries**: Never perform direct I/O port writes outside of wrapper interfaces (`outb`, `inb`, `io_wait` defined in [pic.h](include/pic.h)).
-4. **Waiting in the kernel**: Kernel code is not interrupted by other tasks. It must call `task_wait`, `task_sleep` or `task_yield` when it has to wait, never loop until something changes.
+4. **Waiting in the kernel**: Kernel code is not interrupted by other tasks. It must call `task_wait`, `task_sleep` or `task_yield` when it has to wait, never loop until something changes. Kernel code that takes long calls `task_breathe()`.
+5. **Interrupt handlers**: Only store what happened and wake a task. Drawing and files belong in tasks.
+6. **Shared code**: Files in `lib/` are built into the kernel and into programs, so they must not call either one's own functions.

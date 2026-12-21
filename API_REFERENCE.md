@@ -168,7 +168,7 @@ int fs_delete(const char *path);
 ```c
 int rtc_read(rtc_time_t *out);
 ```
-- **Description**: Reads the current date and time from the CMOS clock.
+- **Description**: Reads the current date and time from the CMOS clock, in the time zone of the settings.
 - **Return**: `0` on success, `-1` if no stable reading was possible.
 
 ### `power_off`
@@ -187,6 +187,9 @@ int sound_volume(int percent);
 ```
 - **Description**: `sound_play` queues sound of the running task, at 48000 frames per second with a left and a right sample each. It waits while more than 170 ms are queued.
 - **Return**: `sound_play` returns `0`, `sound_volume` the volume. Both return `ERR_NO_SOUND` without a card.
+
+### `settings_load` / `settings_change` (`settings.h`)
+See [settings.h](include/settings.h): what the user has chosen. The current values are in `settings`.
 
 ### `clipboard_set` / `clipboard_text` (`clipboard.h`)
 See [clipboard.h](include/clipboard.h): the text for copy and paste.
@@ -240,7 +243,8 @@ From [user/lib.h](user/lib.h):
 | `malloc(bytes)`, `free(memory)` | Memory; `NULL` if none is left |
 | `more_memory(bytes)` | New zeroed memory that stays until the program ends |
 | `start_program(path, line)`, `wait_for(id, result)`, `kill(id)` | Other programs |
-| `get_time(time)`, `get_system(info)` | Date and time (UTC), memory and disk |
+| `get_time(time)`, `get_system(info)` | Date and time, memory and disk |
+| `get_settings(&settings)`, `change_settings(&settings, save)` | Volume, time zone and colours |
 | `copy_text(...)`, `paste_text(...)` | The clipboard |
 | `beep(frequency, ms)`, `play(samples, frames)` | Sound; the program can go on while it is played |
 | `volume(percent)` | Set the volume; `-1` only returns it |

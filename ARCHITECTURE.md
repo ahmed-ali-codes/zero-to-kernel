@@ -118,6 +118,7 @@ sequenceDiagram
 ### 5.5. Real-Time Clock (RTC)
 - Reads the date and time from the CMOS clock through ports `0x70` and `0x71`.
 - QEMU keeps this clock in UTC by default. VirtualBox may use local time, depending on the VM's settings.
+- MiniOS expects UTC and adds the time zone from the settings.
 
 ### 5.6. Power Off
 - Writes the ACPI soft-off value to the port used by QEMU (`0x604`), then the one used by VirtualBox (`0x4004`).
@@ -172,4 +173,6 @@ Saving writes the new contents to free space first and then switches the file ov
 - **Resizing**: only windows whose program allows it. The program gets an event with the new size, then draws a new picture.
 - **Clipboard** ([clipboard.c](kernel/clipboard.c)): one text of up to 1 MB, kept in the kernel for all programs.
 - **Closing**: a program gets an event and decides itself. If it has not read that event when the close button is clicked again, it is stopped. Closing a terminal stops all programs in it.
+- **Settings** ([settings.c](kernel/settings.c)): volume, time zone and colours. The kernel reads them from `/settings.txt` at boot and writes them there when the Settings app changes them. The file is plain text; lines that make no sense are ignored.
+- **Pictures** ([user/image.c](user/image.c)): reads PNG, JPEG and BMP in the program, not in the kernel, so a damaged file can only crash the viewer. Pictures over 2 million pixels are averaged down while they are read.
 - **Little RAM**: if the desktop would leave less than 2 MB for programs, a single full-screen terminal is used instead.

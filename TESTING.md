@@ -19,7 +19,7 @@ Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
 
 ### Automatic boot test
 
-`make test` boots the ISO in several virtual machines at once, types commands, uses the mouse and checks the replies and the screen. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking, Ctrl+C, windows, copy and paste, the apps, sound (recorded and compared), text mode and a machine with 8 MB of RAM, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
+`make test` boots the ISO in several virtual machines at once, types commands, uses the mouse and checks the replies and the screen. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking, Ctrl+C, windows, copy and paste, the apps, sound (recorded and compared), settings, pictures, text mode and a machine with 8 MB of RAM, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
 
 ---
 
@@ -53,7 +53,7 @@ Test the terminal shell commands to ensure appropriate behavior:
 | `calc 10 * 5` | Mathematical Calculator | Output: `Result: 50` | [ ] Pass |
 | `passgen 10` | Random Password Generator | Displays a 10-character string of letters, digits and symbols. | [ ] Pass |
 | `flip` / `dice` | RNG tests | Random coin flip or dice number generated. | [ ] Pass |
-| `date` | Real-time clock | Shows the current UTC date and time. | [ ] Pass |
+| `date` | Real-time clock | Shows the current date and time in the time zone of Settings (UTC at first). | [ ] Pass |
 | `bye` | Power off | The virtual machine closes. | [ ] Pass |
 | `uptime` | PIT Counter Check | Shows system uptime formatting as `hh:mm:ss`. Increases dynamically. | [ ] Pass |
 
@@ -115,3 +115,5 @@ Files must still be there after `bye` and another `make run`.
 9. Select text in a terminal, press Ctrl+C, and paste it in Notepad with Ctrl+V.
 10. Close Notepad with unsaved text: it must ask first.
 11. Run `play`. You must hear a short tune without clicks. `volume 20` makes it quieter.
+12. In Settings, change everything, then restart. Everything must be as you left it.
+13. Copy a photo to the disk and open it in Files. Zoom with the wheel, drag it, and turn it with R.

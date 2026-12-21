@@ -36,13 +36,15 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Bootloader | GRUB 2 (Multiboot spec) |
 | Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
 | Desktop | Windows you can move, resize, minimize and close, taskbar with clock, mouse pointer, up to 16 windows |
-| Apps | Terminal, Files, Notepad, Clock, Snake |
+| Apps | Terminal, Files, Notepad, Clock, Snake, Settings, Pictures |
+| Settings | Volume, time zone, desktop and window colours; kept after a restart |
+| Pictures | PNG, JPEG and BMP, with zoom |
 | Clipboard | Copy and paste text between terminals and Notepad |
 | Sound | AC'97 sound card, several programs at a time; plays WAV files |
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 40 system calls, sources in `user/`; they can open windows |
+| Programs | ELF files loaded from `/bin`, 42 system calls, sources in `user/`; they can open windows |
 | Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
@@ -80,6 +82,7 @@ MiniOS/
 │   ├── idt.c             ; Interrupt Descriptor Table + dispatchers
 │   ├── pic.c             ; 8259A PIC driver
 │   ├── timer.c           ; Programmable Interval Timer (PIT)
+│   ├── settings.c        ; Volume, time zone and colours
 │   ├── rtc.c             ; CMOS real-time clock (date and time)
 │   ├── power.c           ; Power off for QEMU and VirtualBox
 │   ├── keyboard.c        ; PS/2 keyboard IRQ1 driver
@@ -144,7 +147,18 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - In Notepad: Ctrl+C, X, V, A, Z, S, O and N, or the buttons at the top. Select with the mouse or Shift+arrows.
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
-- In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, other files open in Notepad.
+- In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
+- In Settings, choose the volume, your time zone and the colours. Summer time is not switched automatically.
+
+### Pictures
+
+Copy a picture to MiniOS while it is closed, then double-click it in Files or type `pictures`:
+
+```bash
+mcopy -i disk/minios.img docs/desktop.png ::/root/
+```
+
+The arrow keys show the next picture in the same directory. `+`, `-` and the mouse wheel zoom, dragging moves the picture, `0` fits it to the window and `R` turns it. Large photos are made smaller while they are read. "Progressive" JPEG and interlaced PNG files need more memory: about 40 to 50 MB for 12 megapixels, so start MiniOS with `RAM=128M` for those.
 
 ### Sound
 
@@ -241,7 +255,7 @@ btm [file][n] — show the last n lines of a file
 fm            — interactive file manager
 flip          — flip a coin
 dice          — roll a dice
-date          — show the current date and time (UTC)
+date          — show the current date and time
 alive         — show CPU uptime
 calc [expr]   — mathematical calculator (+, -, *, /)
 color [color] — change terminal font color (red, green, blue, yellow, etc.)
@@ -256,6 +270,8 @@ bye           — powers off the virtual machine
 exit          — closes this shell and its window
 play [file]   — play a WAV file, or a short tune
 volume [0-100]— show or set the volume
+settings      — volume, time zone and colours
+pictures [f]  — picture viewer
 disk          — where files are stored, size and free space
 dtree         — prints nested folder hierarchy visual tree
 ref [cmd]     — show help for one command
@@ -312,7 +328,9 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `notepad [file]` | Text editor (window) |
 | `spin` | Never ends; shows that multitasking works |
 | `files` | File manager (window) |
-| `clock` | Clock and date in UTC (window) |
+| `clock` | Clock and date (window) |
+| `settings` | Volume, time zone and colours (window) |
+| `pictures [file]` | Shows PNG, JPEG and BMP pictures (window) |
 | `snake` | Snake game (window) |
 | `shell`, `edit` | The shell and MiniEdit are programs, too |
 | `crash [how]` | Crashes on purpose; shows that memory protection works |

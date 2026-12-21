@@ -1,0 +1,19 @@
+name: Boot test
+
+on: push
+
+permissions:
+  contents: read
+
+jobs:
+  boot-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: ./bootstrap.sh
+      - name: Build the ISO
+        run: make
+      - name: Boot in QEMU and run commands
+        run: make test

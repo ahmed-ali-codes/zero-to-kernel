@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # ============================================================================
-# bootstrap.sh — MiniOS Toolchain Installer (macOS)
+# bootstrap.sh — MiniOS Toolchain Installer (Ubuntu/Debian and macOS)
 #
 # Purpose : Installs the complete toolchain needed to build and run MiniOS
-#           on a macOS system. Run this once before your first `make run`.
+#           on Ubuntu/Debian or macOS. Run this once before `make run`.
 #
-# What it installs:
+# On Ubuntu/Debian it installs, with apt:
+#   gcc, make, nasm, QEMU, GRUB tools, xorriso, mtools and python3
+#
+# On macOS it installs:
 #   - Homebrew (if not present)
 #   - NASM          — assembler for boot.asm and interrupts.asm
 #   - QEMU          — x86 emulator to run the OS
@@ -37,6 +40,27 @@ echo -e "${CYAN}============================================${NC}"
 echo -e "${CYAN}  MiniOS Bootstrap — Toolchain Installer    ${NC}"
 echo -e "${CYAN}============================================${NC}"
 echo ""
+
+# --------------------------------------------------------------------------
+# Ubuntu / Debian — everything comes from apt
+# --------------------------------------------------------------------------
+if [ "$(uname -s)" = "Linux" ]; then
+    command -v apt-get &>/dev/null || \
+        fail "This script supports Ubuntu and Debian. On other systems, install: gcc make nasm qemu-system-x86 grub-mkrescue xorriso mtools python3"
+
+    PACKAGES=(gcc make nasm qemu-system-x86 grub-common grub-pc-bin xorriso mtools python3)
+    # The system gcc can only build 32-bit x86 code on an x86-64 machine
+    [ "$(uname -m)" = "x86_64" ] || PACKAGES+=(gcc-i686-linux-gnu)
+
+    SUDO=""
+    [ "$(id -u)" -eq 0 ] || SUDO="sudo"
+
+    info "Installing: ${PACKAGES[*]}"
+    $SUDO apt-get update
+    $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y "${PACKAGES[@]}"
+    ok "Toolchain ready. Next: make run"
+    exit 0
+fi
 
 # --------------------------------------------------------------------------
 # 1. Homebrew

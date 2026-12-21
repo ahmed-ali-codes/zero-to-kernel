@@ -6,24 +6,15 @@ Welcome to the **MiniOS Developer Guide**. This document outlines how to set up 
 
 ## 1. Toolchain Setup
 
-To compile MiniOS, you need an x86 cross-compiler to prevent your host machine's compiler from linking host-system standard libraries (like glibc) or emitting host-specific structures.
-
-### macOS Configuration
-
-We provide a script, `bootstrap.sh`, which automatically downloads and configures the required GNU tools via Homebrew:
+`bootstrap.sh` installs everything on Ubuntu/Debian (with `apt`) and macOS (with Homebrew):
 
 ```bash
-# Make the bootstrap script executable
-chmod +x bootstrap.sh
-
-# Run the installation
 ./bootstrap.sh
 ```
 
-This installs:
-- **`i686-elf-gcc`**: GCC targeting the 32-bit ELF format.
+- **Compiler**: the Makefile uses `i686-elf-gcc` if it is installed. On Linux it falls back to the system `gcc`, which can build the kernel because the flags below keep the C library out.
 - **`nasm`**: Netwide Assembler for boot code and interrupt handlers.
-- **`qemu-system-i386`**: Emulator for hardware execution.
+- **`qemu-system-i386`**: Emulator the kernel runs in.
 - **`xorriso`** and **`grub-mkrescue`**: Utilities to build bootable ISOs.
 
 ---
@@ -39,7 +30,10 @@ make
 # 2. Build the ISO and launch in QEMU immediately
 make run
 
-# 3. Clean all build caches and targets
+# 3. Boot without a window and check the shell automatically
+make test
+
+# 4. Clean all build caches and targets
 make clean
 ```
 

@@ -18,8 +18,10 @@ void *memset(void *dest, int val, size_t n) {
 }
 
 void *memcpy(void *dest, const void *src, size_t n) {
-    void *d = dest;
-    __asm__ volatile ("cld; rep movsb" : "+D"(d), "+S"(src), "+c"(n) : : "memory");
+    void  *d = dest;
+    size_t words = n / 4, rest = n % 4;
+    __asm__ volatile ("cld; rep movsl" : "+D"(d), "+S"(src), "+c"(words) : : "memory");
+    __asm__ volatile ("rep movsb" : "+D"(d), "+S"(src), "+c"(rest) : : "memory");
     return dest;
 }
 

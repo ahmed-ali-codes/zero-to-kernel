@@ -36,6 +36,7 @@
 #define COLOR_TEXT     0xFFFFFF
 #define COLOR_DIM      0xC3CAD3
 #define COLOR_CLOSE    0xD64541
+#define COLOR_SELECTED 0x34588F
 
 static int running = 0;
 static surface_t screen;                 /* the picture in memory */
@@ -243,8 +244,10 @@ static void draw_terminal(const window_t *w) {
     for (int row = first_row; row <= last_row; row++) {
         for (int col = first_col; col <= last_col; col++) {
             uint16_t cell = terminal_cell(t, row, col);
+            uint32_t background = terminal_is_selected(t, row, col) ? COLOR_SELECTED
+                                                            : draw_text_colors[cell >> 12 & 15];
             draw_cell(&screen, w->x + col * FONT_WIDTH, w->y + row * FONT_HEIGHT, (char)cell,
-                      draw_text_colors[cell >> 8 & 15], draw_text_colors[cell >> 12 & 15]);
+                      draw_text_colors[cell >> 8 & 15], background);
         }
     }
     if (t->view) return;
@@ -484,6 +487,11 @@ static void drag_border(void) {
     window_resize(resized, drag_width + dx, drag_height + dy, sides & SIDE_LEFT);
 }
 
+static int within(int value, int size) {
+    if (value < 0) return 0;
+    return value < size ? value : size - 1;
+}
+
 static void ask_to_close(window_t *w) {
     if (w->terminal) close_terminal(w);
     else if (w->close_wanted) task_kill(w->owner);     /* it does not listen */
@@ -492,6 +500,21 @@ static void ask_to_close(window_t *w) {
 
 static void send_mouse(window_t *w, int type, int wheel) {
     window_send(w, type, mouse_x - w->x, mouse_y - w->y, wheel, 0);
+}
+
+/* Dragging in a terminal selects text. Above or below it, scroll. */
+static void select_text(const window_t *w, int start) {
+    terminal_t *t = w->terminal;
+    int row = (mouse_y - w->y) / FONT_HEIGHT, col = (mouse_x - w->x) / FONT_WIDTH;
+    if (start) {
+        terminal_select_from(t, row, col);
+        set_changed();
+        return;
+    }
+    if (mouse_y < w->y) terminal_scroll(t, 1);
+    if (row >= t->rows) terminal_scroll(t, -1);
+    terminal_select_to(t, within(row, t->rows), within(col, t->cols));
+    set_changed();
 }
 
 static void handle_key(char key, int modifiers) {
@@ -534,7 +557,8 @@ static void press(void) {
         minimizing = w;
     } else if (rect_has(window_content(w), mouse_x, mouse_y)) {
         grabbed = w;
-        send_mouse(w, EVENT_MOUSE_DOWN, 0);
+        if (w->terminal) select_text(w, 1);
+        else send_mouse(w, EVENT_MOUSE_DOWN, 0);
     } else if (sides) {
         resized     = w;
         drag_width  = w->width + (sides & SIDE_LEFT ? mouse_x : -mouse_x);
@@ -558,11 +582,6 @@ static void release(void) {
     update_sides();
 }
 
-static int within(int value, int size) {
-    if (value < 0) return 0;
-    return value < size ? value : size - 1;
-}
-
 static void handle_mouse(int dx, int dy, int wheel, int left_button) {
     if (dx || dy) {
         desktop_redraw(pointer_area());
@@ -574,6 +593,7 @@ static void handle_mouse(int dx, int dy, int wheel, int left_button) {
         window_t *w = grabbed ? grabbed : window_at(mouse_x, mouse_y);
         if (dragged) window_move(dragged, mouse_x + drag_x, mouse_y + drag_y);
         else if (resized) drag_border();
+        else if (grabbed && grabbed->terminal) select_text(grabbed, 0);
         else if (w && (grabbed || rect_has(window_content(w), mouse_x, mouse_y))) {
             send_mouse(w, EVENT_MOUSE_MOVE, 0);
         }

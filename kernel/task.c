@@ -34,6 +34,7 @@ typedef struct {
     uint32_t    esp;              /* saved while another task runs */
     uint32_t    heap_end;
     const void *event;            /* what a WAITING task waits for */
+    uint32_t    since;            /* tick at which its turn started */
     uint32_t    wake_at;          /* tick that ends SLEEPING */
     int         killed;           /* must end before returning to user mode */
     int         crashed;
@@ -232,10 +233,15 @@ static void block(state_t state) {
         schedule();
     }
     interrupts_restore(flags);
+    tasks[current].since = timer_get_ticks();
 }
 
 void task_yield(void) {
     block(READY);
+}
+
+void task_breathe(void) {
+    if (tasks[current].since != timer_get_ticks()) task_yield();
 }
 
 void task_wait(const void *event) {

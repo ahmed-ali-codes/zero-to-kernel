@@ -113,11 +113,7 @@ static int sys_go_to(const char *path) {
     return 0;
 }
 
-static int file_call(const registers_t *r) {
-    char path[PATH_MAX];
-    int result = get_path(r->ebx, path);
-    if (result < 0) return result;
-
+static int locked_file_call(const registers_t *r, const char *path) {
     switch (r->eax) {
         case SYS_FILE_SIZE:  return fs_size(path);
         case SYS_READ_FILE:  return sys_read_file(path, r->ecx, r->edx, r->esi);
@@ -134,6 +130,16 @@ static int file_call(const registers_t *r) {
         }
     }
     return ERR_FAILED;
+}
+
+static int file_call(const registers_t *r) {
+    char path[PATH_MAX];
+    int result = get_path(r->ebx, path);
+    if (result < 0) return result;
+    if (fs_lock() < 0) return ERR_FAILED;
+    result = locked_file_call(r, path);
+    fs_unlock();
+    return result;
 }
 
 /* --------------------------------------------------------------------------
@@ -173,8 +179,10 @@ static int sys_system(uint32_t out) {
     info->ram_kb      = pmm_ram_kb();
     info->ram_free_kb = pmm_free_kb();
     info->heap_bytes  = memory_used();
+    if (fs_lock() < 0) return ERR_FAILED;
     strncpy(info->storage, fs_storage(&info->disk_kb, &info->disk_free_kb),
             sizeof(info->storage) - 1);
+    fs_unlock();
     return 0;
 }
 
@@ -223,6 +231,7 @@ static int system_call(const registers_t *r) {
             return rtc_read((rtc_time_t *)r->ebx);
         case SYS_SYSTEM:   return sys_system(r->ebx);
         case SYS_POWER:
+            if (fs_lock() < 0) return ERR_FAILED;     /* not halfway a write */
             if (r->ebx == POWER_RESTART) power_restart();
             power_off();
     }

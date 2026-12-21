@@ -233,6 +233,18 @@ def test_keyboard_program(vm):
     vm.wait_for(re.escape(PROMPT))
 
 
+def test_disk_is_shared(vm):
+    """The shell can use files while programs write large ones."""
+    vm.type("bigfile big.bin 4000 &\nbigfile big2.bin 4000 &\n"
+            "new s.txt\nwrite s.txt\nshared\nsee s.txt\n")
+    # The order depends on how fast the disk is
+    for part in ("\nshared\n", "Wrote and checked 4000 KB(.|\n)*Wrote and checked 4000 KB"):
+        vm.wait_for("(?=(.|\n)*%s)" % part)
+    vm.type("\n")
+    vm.wait_for("(finished(.|\n)*){2}" + re.escape(PROMPT))
+    expect(vm.run("see s.txt"), "shared")
+
+
 def test_crashing_programs(vm):
     boot(vm)
     for how in CRASHES:
@@ -316,7 +328,7 @@ FILE_TESTS = [test_boot, test_files, test_directories, test_paths,
 REBOOT_TESTS = [test_after_reboot, test_power_off]
 RAM_TESTS = [test_all_ram, test_big_file, test_power_off, test_big_file_on_linux]
 PROGRAM_TESTS = [test_programs, test_program_files, test_keyboard_program,
-                 test_power_off]
+                 test_disk_is_shared, test_power_off]
 TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
               test_editor_holds_output, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,

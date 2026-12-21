@@ -7,7 +7,8 @@
  *
  * A program can be interrupted at any point. Kernel code is never switched
  * away from unless it calls one of the waiting functions below, so kernel
- * data needs no locks.
+ * data needs no locks. The filesystem is the exception: reading a disk calls
+ * task_breathe(), so fs_lock() protects it.
  * ============================================================================ */
 
 #ifndef TASK_H
@@ -44,6 +45,9 @@ int         task_is_killed(void);
 void task_exit(int code) __attribute__((noreturn));
 void task_yield(void);
 void task_sleep(uint32_t milliseconds);
+
+/* For kernel code that takes long: let others run if it is their turn */
+void task_breathe(void);
 
 /* Wait until task_wake() is called with the same address, or the task is
  * killed. To avoid missing a wake-up, disable interrupts before checking

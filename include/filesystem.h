@@ -7,6 +7,9 @@
  *
  * All paths are absolute and already cleaned up by path_resolve(). Functions
  * return a negative ERR_ code from syscall.h if they fail.
+ *
+ * Other tasks run while the disk is busy, so every use of these functions
+ * after booting has to be between fs_lock() and fs_unlock().
  * ============================================================================ */
 
 #ifndef FILESYSTEM_H
@@ -52,6 +55,11 @@ int fat_mount(void);
 /* Choose the storage and create /root — call once during kernel startup.
  * Returns a short description for the boot screen. */
 const char *fs_init(void);
+
+/* Wait until no other task uses the filesystem. Returns 0, or -1 if the
+ * running task was killed while waiting; it then does not have the lock. */
+int  fs_lock(void);
+void fs_unlock(void);
 
 /* Are files kept on a disk (1) or in RAM (0)? */
 int fs_on_disk(void);

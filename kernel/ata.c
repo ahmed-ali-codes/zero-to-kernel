@@ -2,11 +2,13 @@
  * kernel/ata.c — IDE/ATA Hard Disk Driver
  *
  * Purpose : Reads and writes sectors by polling (PIO mode, 28-bit addresses).
+ *           Other tasks can run between two commands.
  *           Uses the first hard disk found; CD-ROM drives are skipped.
  * ============================================================================ */
 
 #include "../include/ata.h"
 #include "../include/pic.h"
+#include "../include/task.h"
 
 /* Registers, as offsets from the channel's base port */
 #define REG_DATA      0
@@ -122,6 +124,7 @@ int ata_read(uint32_t lba, uint32_t count, void *buf) {
     uint8_t *p = buf;
     if (!in_range(lba, count)) return -1;
     while (count > 0) {
+        task_breathe();
         uint32_t n = count < MAX_PER_COMMAND ? count : MAX_PER_COMMAND;
         if (start(lba, n, CMD_READ) < 0) return -1;
         for (uint32_t i = 0; i < n; i++, p += SECTOR_SIZE) {
@@ -138,6 +141,7 @@ int ata_write(uint32_t lba, uint32_t count, const void *buf) {
     const uint8_t *p = buf;
     if (!in_range(lba, count)) return -1;
     while (count > 0) {
+        task_breathe();
         uint32_t n = count < MAX_PER_COMMAND ? count : MAX_PER_COMMAND;
         if (start(lba, n, CMD_WRITE) < 0) return -1;
         for (uint32_t i = 0; i < n; i++, p += SECTOR_SIZE) {

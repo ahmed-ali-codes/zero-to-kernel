@@ -9,6 +9,7 @@
 #include "../include/filesystem.h"
 #include "../include/ata.h"
 #include "../include/memory.h"
+#include "../include/task.h"
 
 static const fs_backend_t *backend = &ramfs_backend;
 
@@ -24,6 +25,22 @@ const char *fs_init(void) {
     }
     if (!fs_is_dir("/root")) fs_create("/root", 1);
     return description;
+}
+
+static int locked = 0;
+
+int fs_lock(void) {
+    while (locked) {
+        if (task_is_killed()) return -1;
+        task_wait(&locked);
+    }
+    locked = 1;
+    return 0;
+}
+
+void fs_unlock(void) {
+    locked = 0;
+    task_wake(&locked);
 }
 
 int fs_on_disk(void) { return backend == &fat_backend; }

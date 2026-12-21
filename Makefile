@@ -135,7 +135,9 @@ C_SRCS := \
 LIB_SRCS := \
     lib/string.c        \
     lib/format.c        \
-    lib/path.c
+    lib/path.c          \
+    lib/font.c          \
+    lib/draw.c
 
 # Every user/<name>.c except the library becomes the program /bin/<name>
 PROGRAMS := $(filter-out lib,$(patsubst user/%.c,%,$(wildcard user/*.c)))

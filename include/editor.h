@@ -10,8 +10,9 @@
  *   editor_open("myfile.txt");
  *
  * Key bindings inside the editor:
- *   Any printable key  — insert character at end of buffer
- *   Backspace          — delete last character
+ *   Any printable key  — insert character at the cursor
+ *   Arrow keys         — move the cursor
+ *   Backspace          — delete the character before the cursor
  *   Enter              — insert a newline
  *   ESC                — save file and return to the shell
  * ============================================================================ */

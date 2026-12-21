@@ -16,6 +16,10 @@ Video Output     : Standard VGA Display (VGA text buffer at 0xB8000)
 Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
 ```
 
+### Automatic boot test
+
+`make test` boots the ISO in QEMU without a window, types commands and checks the replies. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
+
 ---
 
 ## 2. Kernel Boot Verification Checklist
@@ -48,6 +52,8 @@ Test the terminal shell commands to ensure appropriate behavior:
 | `calc 10 * 5` | Mathematical Calculator | Output: `Result: 50` | [ ] Pass |
 | `passgen 10` | Random Password Generator | Displays a 10-character string of letters, digits and symbols. | [ ] Pass |
 | `flip` / `dice` | RNG tests | Random coin flip or dice number generated. | [ ] Pass |
+| `date` | Real-time clock | Shows the current UTC date and time. | [ ] Pass |
+| `bye` | Power off | The virtual machine closes. | [ ] Pass |
 | `uptime` | PIT Counter Check | Shows system uptime formatting as `hh:mm:ss`. Increases dynamically. | [ ] Pass |
 
 ---
@@ -71,7 +77,7 @@ Because the filesystem operates entirely in volatile memory, testing verifies re
 
 ### 4.3. MiniEdit Fullscreen Text Editor Integration
 1. Run `edit notes.txt`
-2. The screen should switch to the editor layout. Type some test paragraphs.
+2. The screen should switch to the editor layout. Type some test paragraphs, then use the arrow keys to insert and delete text in the middle.
 3. Press `ESC` to save and close the editor.
 4. Run `see notes.txt` and verify that the edited content was correctly written to memory.
 

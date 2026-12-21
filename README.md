@@ -39,7 +39,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Shell | 40+ interactive shell utilities (calculator, passgen, todo manager, notes) |
 | Memory | 256 KiB heap, block-list allocator, kmalloc/kfree with coalescing |
 | Filesystem | In-memory filesystem with directories (`MiniFS`) — 32 files/directories, 256 bytes per file, `/root` path resolution |
-| Text Editor | Fullscreen interactive C editor (`MiniEdit`) with ESC-to-save support |
+| Text Editor | Fullscreen interactive C editor (`MiniEdit`) with arrow-key cursor movement; ESC saves |
 
 ---
 
@@ -58,6 +58,8 @@ MiniOS/
 │   ├── idt.c             ; Interrupt Descriptor Table + dispatchers
 │   ├── pic.c             ; 8259A PIC driver
 │   ├── timer.c           ; Programmable Interval Timer (PIT)
+│   ├── rtc.c             ; CMOS real-time clock (date and time)
+│   ├── power.c           ; Power off for QEMU and VirtualBox
 │   ├── keyboard.c        ; PS/2 keyboard IRQ1 driver
 │   ├── mouse.c           ; PS/2 IntelliMouse IRQ12 driver
 │   ├── editor.c          ; MiniEdit text editor interface
@@ -66,9 +68,10 @@ MiniOS/
 ├── include/              ; Header files for all modules
 ├── grub/
 │   └── grub.cfg          ; GRUB menu entry
+├── tests/boot_test.py    ; Automatic boot test (runs on every push)
 ├── linker.ld             ; Linker script (kernel at 1 MiB)
 ├── Makefile              ; Build, clean, run, debug targets
-├── bootstrap.sh          ; One-shot toolchain installer (macOS)
+├── bootstrap.sh          ; One-shot toolchain installer (Ubuntu/Debian, macOS)
 └── README.md
 ```
 
@@ -78,21 +81,14 @@ MiniOS/
 
 ### 1. Install the toolchain
 
-#### **macOS**
-Use the provided bootstrap script to set up the toolchain automatically:
+Run the install script. It works on Ubuntu/Debian and macOS:
+
 ```bash
-chmod +x bootstrap.sh
 ./bootstrap.sh
 ```
-This installs: `i686-elf-gcc`, `nasm`, `qemu`, `xorriso`, `grub-mkrescue` via Homebrew.
 
-#### **Linux (Ubuntu/Debian)**
-Install the emulator, assembler, and filesystem tools:
-```bash
-sudo apt update
-sudo apt install -y build-essential nasm qemu-system-x86 xorriso grub-pc-bin grub-common
-```
-*Note: You will also need an `i686-elf-gcc` cross-compiler. You can build it from source or install prebuilt toolchains via packages like `gcc-monorepo` or package manager taps depending on your distribution.*
+*   **Ubuntu/Debian**: installs `gcc`, `make`, `nasm`, QEMU, the GRUB tools, `xorriso`, `mtools` and `python3` with `apt`. No cross-compiler is needed, but `i686-elf-gcc` is used if you have it.
+*   **macOS**: installs `i686-elf-gcc`, `nasm`, `qemu`, `xorriso` and `grub-mkrescue` via Homebrew.
 
 ### 2. Build and run
 
@@ -100,12 +96,16 @@ sudo apt install -y build-essential nasm qemu-system-x86 xorriso grub-pc-bin gru
 make run
 ```
 
-MiniOS will boot in a QEMU window and present a shell prompt.
+MiniOS will boot in a QEMU window and present a shell prompt. The virtual machine gets 32 MB of RAM; to change that:
+
+```bash
+make run RAM=128M
+```
 
 ### 3. Manual tool verification
 
 ```bash
-i686-elf-gcc --version    # should print GCC cross-compiler info
+gcc --version             # on macOS: i686-elf-gcc --version
 nasm --version            # NASM 2.x or higher
 qemu-system-i386 --version
 grub-mkrescue --version
@@ -119,6 +119,7 @@ grub-mkrescue --version
 |---|---|
 | `make` / `make iso` | Build `iso/minios.iso` |
 | `make run` | Build ISO and launch in QEMU |
+| `make test` | Boot in QEMU without a window, type commands and check the replies |
 | `make debug` | QEMU with GDB stub on port 1234 |
 | `make clean` | Remove all build output |
 
@@ -155,7 +156,7 @@ btm [file][n] — show the last n lines of a file
 fm            — interactive file manager
 flip          — flip a coin
 dice          — roll a dice
-date          — show simulated UTC date
+date          — show the current date and time (UTC)
 alive         — show CPU uptime
 calc [expr]   — mathematical calculator (+, -, *, /)
 color [color] — change terminal font color (red, green, blue, yellow, etc.)
@@ -166,7 +167,7 @@ notes [opts]  — write, list, or view notes
 sysinfo       — diagnostic dashboard
 whoiam        — prints current active user (root)
 rst           — triggers system soft reboot
-bye           — halts the CPU (does not power off the machine)
+bye           — powers off the virtual machine
 disk          — prints memory-filesystem statistics
 dtree         — prints nested folder hierarchy visual tree
 ref [cmd]     — show help for one command

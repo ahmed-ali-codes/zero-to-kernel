@@ -133,6 +133,14 @@ Block Header Structure:
 - Configured to fire at a frequency of **100 Hz** (100 times per second).
 - Increments a global uptime tick counter used for CPU delays (`timer_wait`), pseudo-random number seeding (`rand`), and uptime dashboard displays.
 
+### 5.5. Real-Time Clock (RTC)
+- Reads the date and time from the CMOS clock through ports `0x70` and `0x71`.
+- QEMU keeps this clock in UTC by default. VirtualBox may use local time, depending on the VM's settings.
+
+### 5.6. Power Off
+- Writes the ACPI soft-off value to the port used by QEMU (`0x604`), then the one used by VirtualBox (`0x4004`).
+- If neither works, the CPU is halted with a message.
+
 ---
 
 ## 6. MiniFS (In-Memory Filesystem)

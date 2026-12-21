@@ -10,6 +10,8 @@
 #include "../include/memory.h"
 #include "../include/screen.h"
 #include "../include/timer.h"
+#include "../include/rtc.h"
+#include "../include/power.h"
 #include "../include/pic.h"
 
 #define INPUT_MAX 256
@@ -238,10 +240,10 @@ static const char *const command_list[][2] = {
     {"passgen [len]   - make a password", "color [name]    - text colour"},
     {"flip            - flip a coin", "dice            - roll a dice"},
     {"wrt [text]      - print text", "history         - last 10 commands"},
-    {"date            - simulated date", "alive           - time since boot"},
+    {"date            - date and time", "alive           - time since boot"},
     {"memo            - heap usage", "whoiam          - current user"},
     {"splash          - welcome banner", "rst             - restart"},
-    {"bye             - halt the CPU", ""},
+    {"bye             - power off", ""},
 };
 
 static void cmd_cmds(void) {
@@ -347,9 +349,13 @@ static void cmd_laf(void) {
 }
 
 static void cmd_date(void) {
-  uint32_t secs = timer_get_uptime_seconds();
-  terminal_printf("\nSystem Date: 2026-06-11 12:00:%02d UTC (Simulated)\n",
-                  (secs % 60));
+  rtc_time_t t;
+  if (rtc_read(&t) < 0) {
+    terminal_writestring("\nError: could not read the clock.\n");
+    return;
+  }
+  terminal_printf("\nSystem Date: %d-%02d-%02d %02d:%02d:%02d UTC\n", t.year,
+                  t.month, t.day, t.hour, t.minute, t.second);
 }
 
 static void cmd_alive(void) {
@@ -930,7 +936,7 @@ static void cmd_rst(void) {
 
 static void cmd_bye(void) {
   terminal_writestring("Shutting down MiniOS... Goodbye.\n");
-  __asm__ volatile("cli; hlt;");
+  power_off();
 }
 
 static void cmd_disk(void) {
@@ -1204,7 +1210,7 @@ static void cmd_ref(const char *arg) {
   } else if (strcmp(arg, "rst") == 0) {
     terminal_writestring("  rst -- Restart OS\n  Example: rst\n");
   } else if (strcmp(arg, "bye") == 0) {
-    terminal_writestring("  bye -- Shutdown OS\n  Example: bye\n");
+    terminal_writestring("  bye -- Power off\n  Example: bye\n");
   } else if (strcmp(arg, "memo") == 0) {
     terminal_writestring("  memo -- Heap memory stats\n  Example: memo\n");
   } else if (strcmp(arg, "disk") == 0) {

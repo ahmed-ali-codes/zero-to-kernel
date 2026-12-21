@@ -35,6 +35,10 @@ typedef enum {
     COLOR_WHITE         = 15,
 } vga_color_t;
 
+/* Usable text area */
+#define TERMINAL_COLS  80
+#define TERMINAL_ROWS  24  /* row 25 is unused to avoid a QEMU macOS crop bug */
+
 /* --------------------------------------------------------------------------
  * Public API
  * -------------------------------------------------------------------------- */
@@ -62,6 +66,10 @@ void terminal_printf(const char *fmt, ...);
 
 /* Set cursor position explicitly (bounds-checked) */
 void terminal_setcursor(int row, int col);
+
+/* Draw one character at a fixed position in the current colour. The cursor
+ * does not move and nothing is sent to the serial port. */
+void terminal_putat(int row, int col, char c);
 
 /* Get current cursor row / col */
 int terminal_row(void);

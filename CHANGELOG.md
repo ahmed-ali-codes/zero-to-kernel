@@ -6,6 +6,14 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 
 ## [Unreleased]
 
+### Added
+- `bootstrap.sh` supports Ubuntu/Debian, and Linux builds work with the system `gcc`.
+- `make test` boots MiniOS in QEMU and checks the shell. It runs on every push.
+- `make run RAM=128M` sets the memory of the virtual machine.
+- `date` shows the real date and time from the CMOS clock.
+- `bye` powers off the virtual machine (QEMU and VirtualBox ports).
+- MiniEdit: move the cursor with the arrow keys, insert and delete anywhere, status row with position and file size.
+
 ### Fixed
 - Caps Lock now affects letters only; digits and symbols are unchanged.
 - `calc`, `todo add` and `notes view` no longer write past their buffers on long input.
@@ -13,6 +21,7 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - `hunt`, `cnt` and `fm` resolve paths relative to the current directory.
 - `deld` refuses non-empty, current and system directories; `del` refuses directories.
 - `cmds` lists every command.
+- MiniOS boots on its own instead of waiting at the GRUB menu.
 - Boot message shows the real file limit (32).
 
 ---

@@ -16,17 +16,21 @@
  *     load_file_or_create()      — fill the buffer from disk (or start fresh)
  *     draw_editor_header()       — render the top status/hint bar
  *     draw_editor_divider()      — render the separator line
- *     display_file_content()     — print existing text into the edit area
- *     handle_backspace_key()     — erase the last character
- *     handle_enter_key()         — append a newline
- *     handle_printable_char()    — append a printable character
+ *     advance()                  — screen position after one character
+ *     locate()                   — screen position of a buffer index
+ *     index_at()                 — buffer index of a screen position
+ *     render()                   — redraw the text, status row and cursor
+ *     insert_char()              — insert a character at the cursor
+ *     handle_backspace_key()     — erase the character before the cursor
+ *     move_vertical()            — move the cursor up or down one row
  *     save_and_show_result()     — write buffer to disk, print outcome
  *     run_editor_input_loop()    — block on keyboard until ESC is pressed
  *     editor_open()              — public entry point (called by shell)
  *
  * Key bindings:
- *   Any printable character  — insert at end of buffer
- *   Backspace  (ASCII  8)    — delete the last character
+ *   Any printable character  — insert at the cursor
+ *   Arrow keys               — move the cursor
+ *   Backspace  (ASCII  8)    — delete the character before the cursor
  *   Enter      (ASCII 13/10) — insert a newline
  *   ESC        (ASCII 27)    — save file and exit editor
  * ============================================================================ */
@@ -34,6 +38,7 @@
 #include "../include/editor.h"
 #include "../include/filesystem.h"
 #include "../include/keyboard.h"
+#include "../include/memory.h"
 #include "../include/screen.h"
 
 /* --------------------------------------------------------------------------
@@ -54,10 +59,19 @@
  *
  * edit_buffer holds the file contents while the editor is running.
  * edit_buffer_len tracks how many bytes are currently in the buffer.
- * Both are reset at the start of every editor_open() call.
+ * cursor is the index the next character is inserted at (0..edit_buffer_len).
+ * text_top is the first screen row used for text, first_row the first text
+ * row currently shown there (non-zero once the text is taller than the screen).
+ * All are reset at the start of every editor_open() call.
  * -------------------------------------------------------------------------- */
 static char edit_buffer[FS_MAX_FILESIZE + 1]; /* +1 so we can always null-terminate */
 static int  edit_buffer_len = 0;
+static int  cursor    = 0;
+static int  text_top  = 0;
+static int  first_row = 0;
+
+/* The last screen row shows the cursor position and file size */
+#define STATUS_ROW (TERMINAL_ROWS - 1)
 
 /* --------------------------------------------------------------------------
  * draw_editor_header
@@ -73,7 +87,7 @@ static void draw_editor_header(const char *filename)
     terminal_setcolor(COLOR_BLACK, COLOR_LIGHT_CYAN);
     terminal_writestring(" MiniEdit  |  ");
     terminal_writestring(filename);
-    terminal_writestring("  |  [ESC] Save & Quit   [BKSP] Delete   [ENTER] New line ");
+    terminal_writestring("  |  [ESC] Save & Quit   [ARROWS] Move ");
     terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
     terminal_putchar('\n');
 }
@@ -96,17 +110,111 @@ static void draw_editor_divider(void)
 }
 
 /* --------------------------------------------------------------------------
- * display_file_content
+ * advance / locate / index_at
  *
- * Writes whatever is currently in edit_buffer to the terminal so the user
- * can see the existing file content before they start typing.  Does nothing
- * when the buffer is empty (new file).
+ * Convert between buffer indexes and text positions. A text row ends at a
+ * newline or after TERMINAL_COLS characters, whichever comes first.
  * -------------------------------------------------------------------------- */
-static void display_file_content(void)
+static void advance(char c, int *row, int *col)
 {
-    if (edit_buffer_len > 0) {
-        terminal_write(edit_buffer, (size_t)edit_buffer_len);
+    if (c == '\n' || ++(*col) >= TERMINAL_COLS) {
+        (*row)++;
+        *col = 0;
     }
+}
+
+static void locate(int index, int *row, int *col)
+{
+    *row = 0;
+    *col = 0;
+    for (int i = 0; i < index; i++) {
+        advance(edit_buffer[i], row, col);
+    }
+}
+
+/* Index of the character at (row, col), or the end of that row if shorter */
+static int index_at(int row, int col)
+{
+    int r = 0, c = 0, best = 0;
+    for (int i = 0; i <= edit_buffer_len; i++) {
+        if (r > row || (r == row && c > col)) break;
+        best = i;
+        if (i < edit_buffer_len) advance(edit_buffer[i], &r, &c);
+    }
+    return best;
+}
+
+/* --------------------------------------------------------------------------
+ * draw_status
+ *
+ * Shows the cursor position and file size on the last screen row. The row
+ * turns red when the file is full.
+ * -------------------------------------------------------------------------- */
+static int put_text(int col, const char *s)
+{
+    while (*s) terminal_putat(STATUS_ROW, col++, *s++);
+    return col;
+}
+
+static int put_number(int col, int n)
+{
+    char digits[16];
+    itoa(n, digits, 10);
+    return put_text(col, digits);
+}
+
+static void draw_status(int row, int col)
+{
+    int full = (edit_buffer_len >= FS_MAX_FILESIZE);
+    int x = 0;
+
+    terminal_setcolor(full ? COLOR_LIGHT_RED : COLOR_DARK_GREY, COLOR_BLACK);
+    x = put_text(x, " Row ");
+    x = put_number(x, row + 1);
+    x = put_text(x, ", Col ");
+    x = put_number(x, col + 1);
+    x = put_text(x, "  |  ");
+    x = put_number(x, edit_buffer_len);
+    x = put_text(x, "/");
+    x = put_number(x, FS_MAX_FILESIZE);
+    x = put_text(x, full ? " bytes - FILE FULL" : " bytes");
+    while (x < TERMINAL_COLS) terminal_putat(STATUS_ROW, x++, ' ');
+    terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
+}
+
+/* --------------------------------------------------------------------------
+ * render
+ *
+ * Redraws the text area and places the hardware cursor, scrolling the text
+ * so that the cursor row is always visible.
+ * -------------------------------------------------------------------------- */
+static void render(void)
+{
+    int visible = STATUS_ROW - text_top;
+    int cur_row, cur_col;
+    locate(cursor, &cur_row, &cur_col);
+
+    if (cur_row < first_row) first_row = cur_row;
+    if (cur_row >= first_row + visible) first_row = cur_row - visible + 1;
+
+    int index = 0, row = 0, col = 0;
+    while (index < edit_buffer_len && row < first_row) {
+        advance(edit_buffer[index++], &row, &col);
+    }
+    for (int r = 0; r < visible; r++) {
+        int c = 0;
+        while (index < edit_buffer_len && row == first_row + r) {
+            char ch = edit_buffer[index++];
+            if (ch != '\n') {
+                terminal_putat(text_top + r, c++, (ch >= 32 && ch < 127) ? ch : ' ');
+            }
+            advance(ch, &row, &col);
+        }
+        while (c < TERMINAL_COLS) terminal_putat(text_top + r, c++, ' ');
+    }
+
+    draw_status(cur_row, cur_col);
+    terminal_setcursor(text_top + cur_row - first_row, cur_col);
 }
 
 /* --------------------------------------------------------------------------
@@ -145,57 +253,49 @@ static int load_file_or_create(const char *filename)
 }
 
 /* --------------------------------------------------------------------------
+ * insert_char
+ *
+ * Inserts a character (or newline) at the cursor and moves the rest of the
+ * text along. Ignored when the buffer is full; the status row shows why.
+ * -------------------------------------------------------------------------- */
+static void insert_char(char c)
+{
+    if (edit_buffer_len >= FS_MAX_FILESIZE) return;
+    for (int i = edit_buffer_len; i > cursor; i--) {
+        edit_buffer[i] = edit_buffer[i - 1];
+    }
+    edit_buffer[cursor++] = c;
+    edit_buffer[++edit_buffer_len] = '\0';
+}
+
+/* --------------------------------------------------------------------------
  * handle_backspace_key
  *
- * Removes the last character from edit_buffer and erases it from the screen
- * by sending a backspace character to the terminal driver.
- * Does nothing when the buffer is already empty.
+ * Removes the character before the cursor. Does nothing at the start.
  * -------------------------------------------------------------------------- */
 static void handle_backspace_key(void)
 {
-    if (edit_buffer_len > 0) {
-        edit_buffer_len--;
-        edit_buffer[edit_buffer_len] = '\0';
-        terminal_putchar(KEY_BACKSPACE);
+    if (cursor == 0) return;
+    cursor--;
+    for (int i = cursor; i < edit_buffer_len; i++) {
+        edit_buffer[i] = edit_buffer[i + 1];   /* also moves the final '\0' */
     }
+    edit_buffer_len--;
 }
 
 /* --------------------------------------------------------------------------
- * handle_enter_key
+ * move_vertical
  *
- * Appends '\n' to the buffer and advances the terminal cursor to the next
- * line.  Silently ignored when the buffer is full.
+ * Moves the cursor one row up (-1) or down (+1), keeping its column where
+ * the target row is long enough. Stays put on the first and last rows.
  * -------------------------------------------------------------------------- */
-static void handle_enter_key(void)
+static void move_vertical(int direction)
 {
-    if (edit_buffer_len < FS_MAX_FILESIZE) {
-        edit_buffer[edit_buffer_len++] = '\n';
-        edit_buffer[edit_buffer_len]   = '\0';
-        terminal_putchar('\n');
-    }
-}
-
-/* --------------------------------------------------------------------------
- * handle_printable_char
- *
- * Appends a regular printable character to the buffer and echoes it to the
- * screen.  When the buffer is completely full the character is rejected and
- * a brief red '!' flash is shown — the '!' is immediately erased so it
- * does not stay on screen, acting as a visual bell.
- * -------------------------------------------------------------------------- */
-static void handle_printable_char(char c)
-{
-    if (edit_buffer_len < FS_MAX_FILESIZE) {
-        edit_buffer[edit_buffer_len++] = c;
-        edit_buffer[edit_buffer_len]   = '\0';
-        terminal_putchar(c);
-    } else {
-        /* Buffer is full — flash a warning character as a visual bell */
-        terminal_setcolor(COLOR_LIGHT_RED, COLOR_BLACK);
-        terminal_putchar('!');
-        terminal_putchar(KEY_BACKSPACE); /* erase immediately */
-        terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-    }
+    int row, col, last_row, last_col;
+    locate(cursor, &row, &col);
+    locate(edit_buffer_len, &last_row, &last_col);
+    row += direction;
+    if (row >= 0 && row <= last_row) cursor = index_at(row, col);
 }
 
 /* --------------------------------------------------------------------------
@@ -208,6 +308,11 @@ static void handle_printable_char(char c)
 static void save_and_show_result(const char *filename)
 {
     int bytes_written = fs_write(filename, edit_buffer, (size_t)edit_buffer_len);
+
+    /* Leave the text on screen and print the result below it */
+    cursor = edit_buffer_len;
+    render();
+    for (int c = 0; c < TERMINAL_COLS; c++) terminal_putat(STATUS_ROW, c, ' ');
 
     terminal_putchar('\n');
     draw_editor_divider();
@@ -233,6 +338,7 @@ static void save_and_show_result(const char *filename)
 static void run_editor_input_loop(const char *filename)
 {
     while (1) {
+        render();
         char key = keyboard_getchar();
 
         if (key == KEY_ESC) {
@@ -242,16 +348,18 @@ static void run_editor_input_loop(const char *filename)
 
         if (key == KEY_BACKSPACE) {
             handle_backspace_key();
-            continue;
-        }
-
-        if (key == KEY_CARRIAGE_RETURN || key == KEY_NEWLINE) {
-            handle_enter_key();
-            continue;
-        }
-
-        if (key >= 32 && key < 127) {
-            handle_printable_char(key);
+        } else if (key == KEY_CARRIAGE_RETURN || key == KEY_NEWLINE) {
+            insert_char('\n');
+        } else if (key == KEY_LEFT_ARROW) {
+            if (cursor > 0) cursor--;
+        } else if (key == KEY_RIGHT_ARROW) {
+            if (cursor < edit_buffer_len) cursor++;
+        } else if (key == KEY_UP_ARROW) {
+            move_vertical(-1);
+        } else if (key == KEY_DOWN_ARROW) {
+            move_vertical(1);
+        } else if (key >= 32 && key < 127) {
+            insert_char(key);
         }
     }
 }
@@ -266,7 +374,7 @@ static void run_editor_input_loop(const char *filename)
  *   1. Validate the filename.
  *   2. Load the file into the buffer (or create it if it does not exist).
  *   3. Clear the screen and draw the editor UI.
- *   4. Display any pre-existing file content.
+ *   4. Place the cursor at the end of any existing text.
  *   5. Hand off to the input loop and wait for ESC.
  * -------------------------------------------------------------------------- */
 void editor_open(const char *filename)
@@ -286,8 +394,10 @@ void editor_open(const char *filename)
     draw_editor_header(filename);
     draw_editor_divider();
 
-    /* Step 3: Show pre-existing content so the user can keep editing */
-    display_file_content();
+    /* Step 3: Start at the end of any existing text */
+    text_top  = terminal_row();
+    first_row = 0;
+    cursor    = edit_buffer_len;
 
     /* Step 4: Run until the user presses ESC */
     run_editor_input_loop(filename);

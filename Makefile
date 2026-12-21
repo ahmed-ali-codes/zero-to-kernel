@@ -10,9 +10,13 @@
 #   make run     — build and launch in QEMU
 #   make clean   — remove all build output
 #   make debug   — launch in QEMU with GDB stub on port 1234
+#   make test    — boot in QEMU without a window and check the shell
+#
+# Options:
+#   RAM=128M     — memory given to the virtual machine (default 32M)
 #
 # Requirements (install via bootstrap.sh):
-#   i686-elf-gcc   cross-compiler
+#   i686-elf-gcc   cross-compiler (on Linux the system gcc also works)
 #   i686-elf-ld    cross-linker
 #   nasm           assembler
 #   qemu-system-i386 (or x86_64)
@@ -22,10 +26,23 @@
 # --------------------------------------------------------------------------
 # Toolchain
 # --------------------------------------------------------------------------
-CC       := i686-elf-gcc
-LD       := i686-elf-ld
+UNAME_S  := $(shell uname -s)
+
+# Prefer the i686-elf cross-compiler. On Linux, fall back to Ubuntu's i686
+# package (needed on ARM machines) and then to the system compiler.
+CROSS    := i686-elf-
+ifeq ($(UNAME_S),Linux)
+ifeq ($(shell command -v i686-elf-gcc 2>/dev/null),)
+    CROSS := $(if $(shell command -v i686-linux-gnu-gcc 2>/dev/null),i686-linux-gnu-)
+endif
+endif
+
+CC       := $(CROSS)gcc
+LD       := $(CROSS)ld
 NASM     := nasm
-OBJCOPY  := i686-elf-objcopy
+
+# Memory for the virtual machine, e.g. make run RAM=128M
+RAM      ?= 32M
 
 # Homebrew installs GRUB tools as i686-elf-grub-mkrescue on macOS
 GRUB_MKRESCUE := $(shell command -v i686-elf-grub-mkrescue 2>/dev/null || \
@@ -36,8 +53,7 @@ QEMU     := $(shell command -v qemu-system-i386 2>/dev/null || \
                      command -v qemu-system-x86_64 2>/dev/null || \
                      echo qemu-system-i386)
 
-# Detect host OS to set appropriate QEMU display flags
-UNAME_S  := $(shell uname -s)
+# Set appropriate QEMU display flags for the host OS
 ifeq ($(UNAME_S),Darwin)
     QEMU_DISPLAY := -display cocoa,zoom-to-fit=on
 else
@@ -86,6 +102,8 @@ C_SRCS := \
     kernel/idt.c        \
     kernel/pic.c        \
     kernel/timer.c      \
+    kernel/rtc.c        \
+    kernel/power.c      \
     kernel/keyboard.c   \
     kernel/mouse.c      \
     kernel/editor.c     \
@@ -114,13 +132,14 @@ all: iso
 .PHONY: iso
 iso: $(ISO_DIR)/minios.iso
 
-$(ISO_DIR)/minios.iso: $(KERNEL_BIN)
+$(ISO_DIR)/minios.iso: $(KERNEL_BIN) grub/grub.cfg
 	@echo "  [ISO]  Building bootable ISO..."
 	@mkdir -p $(BUILD_DIR)/iso/boot/grub
 	@cp $(KERNEL_BIN) $(BUILD_DIR)/iso/boot/kernel.bin
 	@cp grub/grub.cfg $(BUILD_DIR)/iso/boot/grub/grub.cfg
 	@mkdir -p $(ISO_DIR)
-	@$(GRUB_MKRESCUE) -o $(ISO_DIR)/minios.iso $(BUILD_DIR)/iso 2>/dev/null
+	@$(GRUB_MKRESCUE) -o $(ISO_DIR)/minios.iso $(BUILD_DIR)/iso 2>$(BUILD_DIR)/iso.log || \
+	    { cat $(BUILD_DIR)/iso.log; rm -f $(ISO_DIR)/minios.iso; exit 1; }
 	@echo "  [ISO]  Created: $(ISO_DIR)/minios.iso"
 
 # --------------------------------------------------------------------------
@@ -160,9 +179,16 @@ $(BUILD_DIR)/boot/%.o: boot/%.asm
 .PHONY: run
 run: iso
 	@echo "  [QEMU] Booting MiniOS..."
-	@$(QEMU) -cdrom $(ISO_DIR)/minios.iso -m 32M -serial stdio \
+	@$(QEMU) -cdrom $(ISO_DIR)/minios.iso -m $(RAM) -serial stdio \
 	         -vga std \
 	         $(QEMU_DISPLAY)
+
+# --------------------------------------------------------------------------
+# Test: boot without a window, type commands, check the replies
+# --------------------------------------------------------------------------
+.PHONY: test
+test: iso
+	@python3 tests/boot_test.py $(ISO_DIR)/minios.iso $(QEMU)
 
 # --------------------------------------------------------------------------
 # Debug: QEMU with GDB stub
@@ -172,7 +198,7 @@ debug: iso
 	@echo "  [QEMU] Debug mode — GDB on port 1234"
 	@echo "         Connect with: gdb build/kernel.elf"
 	@echo "         Then:         target remote :1234"
-	@$(QEMU) -cdrom $(ISO_DIR)/minios.iso -m 32M \
+	@$(QEMU) -cdrom $(ISO_DIR)/minios.iso -m $(RAM) \
 	         -vga std \
 	         $(QEMU_DISPLAY) \
 	         -d int,cpu_reset \

@@ -19,9 +19,9 @@
  * VGA constants
  * -------------------------------------------------------------------------- */
 #define VGA_ADDRESS   0xB8000
-#define VGA_COLS      80
+#define VGA_COLS      TERMINAL_COLS
 #define VGA_ROWS_MAX  25
-#define VGA_ROWS      24  /* Use 24 rows to avoid QEMU macOS bottom crop bug */
+#define VGA_ROWS      TERMINAL_ROWS
 
 /* --------------------------------------------------------------------------
  * Terminal state
@@ -259,6 +259,15 @@ void terminal_setcursor(int row, int col) {
     if (row >= 0 && row < VGA_ROWS) term_row = row;
     if (col >= 0 && col < VGA_COLS) term_col = col;
     update_cursor();
+}
+
+void terminal_putat(int row, int col, char c) {
+    if (row < 0 || row >= VGA_ROWS || col < 0 || col >= VGA_COLS) return;
+    if (view_scroll > 0) {
+        view_scroll = 0;
+        redraw_scroll();
+    }
+    vga_buf[row * VGA_COLS + col] = make_vga_entry(c, term_color);
 }
 
 int terminal_row(void) { return term_row; }

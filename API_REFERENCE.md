@@ -183,3 +183,20 @@ void editor_open(const char *filename);
 - **Description**: Launches the fullscreen console text editor (MiniEdit) for the specified file path. Loads content if the file exists, or sets up a new blank buffer. Blocks execution until `ESC` is pressed, which saves changes and returns control to the shell.
 - **Parameters**:
   - `filename`: Absolute path to open or create.
+
+---
+
+## 6. Clock and Power (`rtc.h`, `power.h`)
+
+### `rtc_read`
+```c
+int rtc_read(rtc_time_t *out);
+```
+- **Description**: Reads the current date and time from the CMOS clock.
+- **Return**: `0` on success, `-1` if no stable reading was possible.
+
+### `power_off`
+```c
+void power_off(void);
+```
+- **Description**: Powers off the virtual machine (QEMU or VirtualBox), or halts the CPU elsewhere. Never returns.

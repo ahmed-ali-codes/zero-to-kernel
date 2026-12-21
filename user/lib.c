@@ -116,6 +116,7 @@ const char *error_text(int error) {
         case ERR_NOT_PROGRAM:   return "not a program";
         case ERR_OTHER_SYSTEM:  return "built for another system";
         case ERR_DAMAGED:       return "damaged file";
+        case ERR_NO_GRAPHICS:   return "needs graphics, but MiniOS runs in text mode";
         case ERR_TOO_MANY:      return "too many are open";
         default:                return "not possible";
     }

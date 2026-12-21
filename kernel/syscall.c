@@ -7,6 +7,7 @@
  * ============================================================================ */
 
 #include "../include/syscall.h"
+#include "../include/desktop.h"
 #include "../include/filesystem.h"
 #include "../include/idt.h"
 #include "../include/memory.h"
@@ -18,6 +19,7 @@
 #include "../include/task.h"
 #include "../include/terminal.h"
 #include "../include/timer.h"
+#include "../include/window.h"
 
 #define WRITE_CHUNK    256          /* let other tasks run in between */
 #define MAX_FILE_SIZE  0x7FFFFFFFu
@@ -186,6 +188,35 @@ static int sys_system(uint32_t out) {
     return 0;
 }
 
+/* --------------------------------------------------------------------------
+ * Windows
+ * -------------------------------------------------------------------------- */
+static int sys_window_open(uint32_t title, int width, int height) {
+    char text[LINE_MAX];
+    if (get_text(title, text, sizeof(text)) < 0) return ERR_FAILED;
+    return window_open(text, width, height);
+}
+
+static int sys_window_draw(int id, uint32_t pixels, uint32_t area) {
+    int width, height;
+    int result = window_size(id, &width, &height);
+    if (result < 0) return result;
+    if (!readable(area, sizeof(rect_t)) ||
+        !readable(pixels, (uint32_t)(width * height) * sizeof(uint32_t))) return ERR_FAILED;
+    return window_draw(id, (const uint32_t *)pixels, *(const rect_t *)area);
+}
+
+static int sys_window_event(uint32_t event, int timeout) {
+    if (!writable(event, sizeof(event_t))) return ERR_FAILED;
+    return window_next_event((event_t *)event, timeout);
+}
+
+static int sys_terminal(uint32_t command) {
+    char text[LINE_MAX];
+    if (get_text(command, text, sizeof(text)) < 0) return ERR_FAILED;
+    return desktop_open_terminal(text);
+}
+
 static int system_call(const registers_t *r) {
     switch (r->eax) {
         case SYS_EXIT:
@@ -225,6 +256,12 @@ static int system_call(const registers_t *r) {
             return task_collect((task_result_t *)r->ebx);
         case SYS_KILL:     return sys_kill((int)r->ebx);
         case SYS_TASKS:    return sys_tasks(r->ebx, r->ecx);
+
+        case SYS_WINDOW_OPEN:  return sys_window_open(r->ebx, (int)r->ecx, (int)r->edx);
+        case SYS_WINDOW_DRAW:  return sys_window_draw((int)r->ebx, r->ecx, r->edx);
+        case SYS_WINDOW_EVENT: return sys_window_event(r->ebx, (int)r->ecx);
+        case SYS_WINDOW_CLOSE: return window_close((int)r->ebx);
+        case SYS_TERMINAL:     return sys_terminal(r->ebx);
 
         case SYS_TIME:
             if (!writable(r->ebx, sizeof(rtc_time_t))) return ERR_FAILED;

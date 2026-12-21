@@ -148,7 +148,7 @@ LIB_SRCS := \
     lib/draw.c
 
 # Every user/<name>.c except the libraries becomes the program /bin/<name>
-PROGRAMS := $(filter-out lib window,$(patsubst user/%.c,%,$(wildcard user/*.c)))
+PROGRAMS := $(filter-out lib window image,$(patsubst user/%.c,%,$(wildcard user/*.c)))
 
 # --------------------------------------------------------------------------
 # Object files
@@ -159,7 +159,7 @@ LIB_OBJS := $(patsubst %.c,    $(BUILD_DIR)/%.o, $(LIB_SRCS))
 ALL_OBJS := $(ASM_OBJS) $(C_OBJS) $(LIB_OBJS) $(BUILD_DIR)/builtin.o
 
 USER_LIB  := $(BUILD_DIR)/user/crt0.o $(BUILD_DIR)/user/lib.o $(BUILD_DIR)/user/window.o \
-             $(LIB_OBJS)
+             $(BUILD_DIR)/user/image.o $(LIB_OBJS)
 USER_BINS := $(PROGRAMS:%=$(BUILD_DIR)/bin/%)
 
 KERNEL_ELF := $(BUILD_DIR)/kernel.elf

@@ -44,6 +44,10 @@ int paging_map(uint32_t *space, uint32_t addr, int writable);
 /* Copy data into a program's mapped pages, whether it may write there or not */
 void paging_copy_to(uint32_t *space, uint32_t addr, const void *data, uint32_t len);
 
+/* Where these addresses are in RAM. `addr` is the kernel's, or the program's
+ * and then has to be mapped. */
+uint32_t paging_physical(uint32_t *space, uint32_t addr);
+
 /* May the program read (or write) all of these bytes? */
 int paging_allowed(uint32_t *space, uint32_t addr, uint32_t len, int write);
 

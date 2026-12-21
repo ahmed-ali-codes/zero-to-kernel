@@ -58,6 +58,12 @@ static inline void interrupts_restore(uint32_t flags) {
     __asm__ volatile ("push %0; popf" : : "r"(flags) : "memory", "cc");
 }
 
+static inline int interrupts_are_on(void) {
+    uint32_t flags;
+    __asm__ volatile ("pushf; pop %0" : "=r"(flags));
+    return (flags & 0x200) != 0;
+}
+
 /* --------------------------------------------------------------------------
  * Handler function type
  * -------------------------------------------------------------------------- */

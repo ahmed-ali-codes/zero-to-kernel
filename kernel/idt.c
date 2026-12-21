@@ -218,5 +218,6 @@ void irq_handler(registers_t *regs) {
     /* Send EOI to PIC */
     pic_send_eoi((uint8_t)irq_num);
 
-    task_before_return(regs, irq_num == 0);
+    /* After the clock, or if a task may have waited for the disk (14, 15) */
+    task_before_return(regs, irq_num == 0 || irq_num >= 14);
 }

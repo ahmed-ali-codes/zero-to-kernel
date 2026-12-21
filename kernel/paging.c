@@ -135,6 +135,11 @@ void paging_copy_to(uint32_t *space, uint32_t addr, const void *data, uint32_t l
     }
 }
 
+uint32_t paging_physical(uint32_t *space, uint32_t addr) {
+    if (addr < USER_START) return addr;
+    return (*find_entry(space, addr) & PAGE_ADDRESS) + addr % PAGE_SIZE;
+}
+
 int paging_allowed(uint32_t *space, uint32_t addr, uint32_t len, int write) {
     uint32_t needed = PAGE_PRESENT | PAGE_USER | (write ? PAGE_WRITE : 0);
     if (len == 0) return 1;

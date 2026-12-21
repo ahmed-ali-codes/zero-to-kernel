@@ -28,8 +28,8 @@ MAKE_DISK = os.path.join(TOOLS, "make_disk.sh")
 INSTALL = os.path.join(TOOLS, "install_programs.sh")
 CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
 BLUE, GREY, RED = (0x2F, 0x6F, 0xDE), (0x5A, 0x64, 0x72), (0xD6, 0x45, 0x41)
-BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Clock": (180, 752),
-           "Snake": (240, 752)}
+BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Notepad": (190, 752),
+           "Clock": (260, 752), "Snake": (322, 752)}
 BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 
 KEYS = {
@@ -379,9 +379,9 @@ def test_resize(vm):
     vm.key("esc")
     vm.wait_for(re.escape(PROMPT))
 
-    vm.click(350, 752)                              # its button in the taskbar
+    vm.click(400, 752)                              # its button in the taskbar
     vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
-    vm.click(350, 752)
+    vm.click(400, 752)
     vm.wait_for_color((500, 30), BLUE)
     vm.click(662, 36)                               # its own button
     vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
@@ -394,19 +394,65 @@ def test_resize(vm):
     vm.wait_for_color((432, 133), face)
     vm.key("alt-f4")
     vm.wait_for_color((432, 133), vm.colors((20, 133))[0])
+    vm.click(400, 752)
+
+
+def test_copy_and_paste(vm):
+    """From a terminal to Notepad, and from there back to the terminal."""
+    boot(vm)
+    vm.wait_for_color((500, 30), BLUE)
+    vm.type("cls\n")
+    time.sleep(0.5)
+    vm.type("wrt copied text")
+    vm.click(40 + 14 * 8 + 4, 56, to=(40 + 28 * 8 + 4, 56))    # "wrt copied text"
+    vm.key("ctrl-c")
+    vm.key("ctrl-v")                                # "wrt copied textwrt copied text"
+    vm.type("\n")
+    vm.wait_for("\ncopied textwrt copied text\n")
+
+    vm.click(*BUTTONS["Notepad"])                   # its content starts at 68, 76
+    vm.wait_for_color((300, 60), BLUE)
+    vm.key("ctrl-v")
+    vm.type("\nab\ncd ")
+    vm.key("ctrl-z")                                # takes back the space
+    vm.key("home")
+    vm.key("shift-up")
+    vm.key("ctrl-x")                                # "ab" and the end of the line
+    vm.key("end")
+    vm.key("ctrl-v")
+    vm.key("ctrl-s")
+    vm.type("pasted.txt\n")
+    vm.wait_for_color((100, 484), (0x2A, 0x33, 0x3F))
+    vm.key("ctrl-a")
+    vm.key("ctrl-c")
+    vm.key("alt-f4")                                # nothing to save: no question
+    expect(vm.run("see pasted.txt"), "wrt copied text\ncdab\n")
+
+    vm.key("ctrl-v")                                # runs the first line
+    vm.wait_for("copied text\n(.|\n)*cdab(.|\n)*Unknown command")
+    vm.wait_for(re.escape(PROMPT))
+
+    vm.type("run notepad pasted.txt &\n")
+    vm.wait_for("started")
+    time.sleep(0.7)
+    vm.key("x")
+    vm.key("alt-f4")                                # asks whether to save
+    vm.key("y")
+    vm.wait_for_color((500, 30), BLUE)
+    expect(vm.run("see pasted.txt"), "xwrt copied")
 
 
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
-    for name in ("Files", "Clock", "Snake"):
+    for name in ("Files", "Notepad", "Clock", "Snake"):
         vm.click(*BUTTONS[name])
         time.sleep(1)
-    vm.click(320, 752)                              # back to the terminal
+    vm.click(400, 752)                              # back to the terminal
     text = vm.run("tasks")
-    for name in ("files", "clock", "snake"):
+    for name in ("files", "notepad", "clock", "snake"):
         expect(text, name)
-    for _ in range(3):
+    for _ in range(4):
         vm.key("alt-tab")
         vm.key("alt-f4")
         time.sleep(0.5)
@@ -510,6 +556,7 @@ TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
 DESKTOP_TESTS = [test_windows, test_apps, test_files_app, test_crashing_window,
                  test_power_off]
 RESIZE_TESTS = [test_resize, test_power_off]
+COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
@@ -585,13 +632,17 @@ def main():
             disk = new_disk(workdir, "resize.img", programs)
             return machine("resize", RESIZE_TESTS, disk=disk)
 
+        def copy():
+            disk = new_disk(workdir, "copy.img", programs)
+            return machine("copy", COPY_TESTS, disk=disk)
+
         def text_mode():
             return machine("text", TEXT_TESTS, kernel=kernel)
 
         def little_ram():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
-        groups = [desktop, resize, files, ram, run_programs, tasks, no_disk,
+        groups = [desktop, resize, copy, files, ram, run_programs, tasks, no_disk,
                   text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))

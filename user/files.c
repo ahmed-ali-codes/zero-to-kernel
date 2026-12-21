@@ -1,7 +1,7 @@
 /* files [directory] — file manager in a window
  *
  * Double click or Enter opens: directories here, programs directly, and all
- * other files in Notepad. Sounds are played. */
+ * other files in Notepad. Sounds are played, pictures shown. */
 
 #include "window.h"
 
@@ -168,21 +168,16 @@ static void go_up(void) {
 
 /* These open their own window; the others need a terminal */
 static int has_window(const char *name) {
-    static const char *const names[] = {"files", "notepad", "clock", "snake"};
+    static const char *const names[] = {"files", "notepad", "clock", "snake",
+                                        "settings", "pictures"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (strcmp(name, names[i]) == 0) return 1;
     }
     return 0;
 }
 
-static int is_sound(const char *name) {
-    size_t length = strlen(name);
-    return length > 4 && (strcmp(name + length - 4, ".wav") == 0 ||
-                          strcmp(name + length - 4, ".WAV") == 0);
-}
-
 static void open_selected(void) {
-    char path[PATH_MAX], magic[4], command[PATH_MAX + 10] = "";
+    char path[PATH_MAX], magic[4], command[PATH_MAX + 12] = "";
     if (selected < 0) return;
     const file_info_t *e = &entries[selected];
     int result = path_resolve(directory, e->name, path);
@@ -199,10 +194,14 @@ static void open_selected(void) {
         result = start_program(path, e->name);
     } else if (program) {
         result = open_terminal(path);
-    } else if (is_sound(e->name)) {
+    } else if (has_ending(e->name, ".wav")) {
         strcpy(command, "play ");
         strcat(command, path);
         result = open_terminal(command);
+    } else if (is_picture(e->name)) {
+        strcpy(command, "pictures ");
+        strcat(command, path);
+        result = start_program("/bin/pictures", command);
     } else {
         strcpy(command, "notepad ");
         strcat(command, path);

@@ -95,5 +95,7 @@ void     restart(void);
 
 /* Helpers */
 int      to_number(const char *text);
+int      has_ending(const char *name, const char *ending);   /* e.g. ".txt"; "A.TXT" has it, too */
+int      is_picture(const char *name);           /* that /bin/pictures can show */
 
 #endif /* LIB_H */

@@ -152,6 +152,22 @@ int read_line(char *buffer, size_t size) {
     return (int)length;
 }
 
+static char small_letter(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+int has_ending(const char *name, const char *ending) {
+    size_t length = strlen(name), wanted = strlen(ending);
+    if (length <= wanted) return 0;
+    for (size_t i = 0; i < wanted; i++) {
+        if (small_letter(name[length - wanted + i]) != ending[i]) return 0;
+    }
+    return 1;
+}
+
+int is_picture(const char *name) {
+    return has_ending(name, ".png") || has_ending(name, ".jpg") || has_ending(name, ".jpeg") ||
+           has_ending(name, ".bmp");
+}
+
 void zone_text(char *text, int zone) {
     int minutes = zone < 0 ? -zone : zone;
     strcpy(text, "UTC");

@@ -316,6 +316,7 @@ static const char *const command_list[][2] = {
     {"memo            - memory usage", "whoiam          - current user"},
     {"splash          - welcome banner", "exit            - close this shell"},
     {"play [file]     - play a WAV file", "volume [0-100]  - how loud"},
+    {"settings        - volume, time, colours", "pictures [file] - picture viewer"},
     {"bye, rst        - power off, restart", "kill [id]       - stop a program"},
 };
 

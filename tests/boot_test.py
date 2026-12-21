@@ -9,16 +9,19 @@ look like is checked on screenshots. Several machines run side by side, with
 and without a disk. One starts [kernel] without GRUB and so in text mode.
 """
 
+import array
 import concurrent.futures
 import datetime
 import os
 import re
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import wave
 
 BOOT_TIMEOUT = 60
 REPLY_TIMEOUT = 20
@@ -39,9 +42,11 @@ KEYS = {
 
 
 class MiniOS:
-    def __init__(self, iso, qemu, workdir, ram="32M", disk=None, kernel=None):
+    def __init__(self, iso, qemu, workdir, ram="32M", disk=None, kernel=None,
+                 sound=None):
         os.makedirs(workdir)
         self.disk = disk
+        self.sound = sound
         self.log_path = os.path.join(workdir, "serial.log")
         monitor_path = os.path.join(workdir, "monitor")
         self.position = 0
@@ -52,7 +57,9 @@ class MiniOS:
             "-no-reboot", "-serial", "file:" + self.log_path,
             "-monitor", "unix:%s,server=on,wait=off" % monitor_path,
         ] + (["-kernel", kernel] if kernel else ["-cdrom", iso, "-boot", "d"])
-          + (["-drive", "file=%s,format=raw,if=ide,index=0" % disk] if disk else []))
+          + (["-drive", "file=%s,format=raw,if=ide,index=0" % disk] if disk else [])
+          + (["-audiodev", "wav,id=sound,path=" + sound, "-device", "AC97,audiodev=sound"]
+             if sound else []))
         self.monitor = socket.socket(socket.AF_UNIX)
         deadline = time.time() + REPLY_TIMEOUT
         while True:
@@ -165,7 +172,7 @@ def linux(*command):
 
 def boot(vm):
     text = vm.wait_for(re.escape(PROMPT), BOOT_TIMEOUT)
-    assert text.count("[ OK ]") == 8, "a subsystem did not start:\n" + text
+    assert text.count("[ OK ]") == (9 if vm.sound else 8), "a subsystem did not start:\n" + text
     return text
 
 
@@ -442,6 +449,61 @@ def test_copy_and_paste(vm):
     expect(vm.run("see pasted.txt"), "xwrt copied")
 
 
+def tones(path):
+    """The tones in a recording, as (frequency, seconds)."""
+    with wave.open(path) as f:
+        rate, channels = f.getframerate(), f.getnchannels()
+        samples = array.array("h", f.readframes(f.getnframes()))[::channels]
+    found = []
+    block = rate // 50
+    for at in range(0, len(samples) - block, block):
+        part = samples[at:at + block]
+        crossings = [i for i in range(1, block) if part[i - 1] < 0 <= part[i]]
+        frequency = 0
+        if max(part) > 1000 and len(crossings) > 1:
+            frequency = (len(crossings) - 1) * rate / (crossings[-1] - crossings[0])
+        if found and abs(found[-1][0] - frequency) < 15:
+            found[-1][1] += 0.02
+        else:
+            found.append([frequency, 0.02])
+    return [(round(f), round(s, 2)) for f, s in found if f and s > 0.05]
+
+
+def make_wav(path, frequency, seconds, rate, channels, bits):
+    with wave.open(path, "wb") as f:
+        f.setnchannels(channels)
+        f.setsampwidth(bits // 8)
+        f.setframerate(rate)
+        for i in range(int(rate * seconds)):
+            high = i * frequency * 2 // rate % 2 == 0
+            f.writeframes((b"\xc0" if high else b"\x40") * channels if bits == 8 else
+                          struct.pack("<h", 9000 if high else -9000) * channels)
+
+
+def test_sound(vm):
+    boot(vm)
+    expect(vm.output(), "Sound card (AC'97)")
+    expect(vm.run("volume 100"), "Volume: 100%")
+    vm.run("play")
+    expect(vm.run("play low.wav"), "Playing low.wav (0:01)")
+    vm.run("play high.wav")
+    expect(vm.run("play a.txt"), "not found")
+    expect(vm.run("play /bin/play"), "not a WAV file")
+    time.sleep(0.5)
+    test_power_off(vm)
+
+    heard = tones(vm.sound)
+    wanted = [(523, 0.15), (659, 0.15), (784, 0.15), (1047, 0.3), (784, 0.15), (1047, 0.45),
+              (200, 1), (1000, 0.5)]
+    assert len(heard) == len(wanted) and all(
+        abs(f - g) < 15 and abs(s - r) < 0.08 for (f, s), (g, r) in zip(heard, wanted)), \
+        "heard %s, not %s" % (heard, wanted)
+
+
+def test_no_sound_card(vm):
+    expect(vm.run("play"), "play: no sound card.")
+
+
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
@@ -474,9 +536,9 @@ def test_files_app(vm):
     vm.type("exit\n")
     time.sleep(1)
     vm.key("backspace")                             # up, to /
-    # "New folder". This is the sixth window, and each one opens a bit further
-    # down and to the right than the last one.
-    vm.click(282, 206)
+    # "New folder". Each window opens a bit further down and to the right than the
+    # last one, but this is the seventh, so it starts at the top again.
+    vm.click(142, 66)
     vm.type("made here\n")
     time.sleep(0.5)
     vm.key("alt-f4")
@@ -559,7 +621,7 @@ RESIZE_TESTS = [test_resize, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
-NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
+NO_DISK_TESTS = [test_boot_without_disk, test_no_sound_card, test_files, test_calc,
                  test_long_input, test_directories, test_date, test_power_off]
 
 
@@ -636,14 +698,25 @@ def main():
             disk = new_disk(workdir, "copy.img", programs)
             return machine("copy", COPY_TESTS, disk=disk)
 
+        def sound():
+            disk = new_disk(workdir, "sound.img", programs)
+            linux("mmd", "-i", disk, "::/root")
+            for name, *format in (("low.wav", 200, 1, 11025, 1, 8),
+                                  ("high.wav", 1000, 0.5, 44100, 2, 16)):
+                path = os.path.join(workdir, name)
+                make_wav(path, *format)
+                linux("mcopy", "-i", disk, path, "::/root/" + name)
+            return machine("sound", [test_sound], disk=disk,
+                           sound=os.path.join(workdir, "sound.wav"))
+
         def text_mode():
             return machine("text", TEXT_TESTS, kernel=kernel)
 
         def little_ram():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
-        groups = [desktop, resize, copy, files, ram, run_programs, tasks, no_disk,
-                  text_mode, little_ram]
+        groups = [desktop, resize, copy, sound, files, ram, run_programs, tasks,
+                  no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

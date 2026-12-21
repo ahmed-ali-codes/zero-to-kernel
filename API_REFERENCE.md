@@ -167,8 +167,8 @@ int fs_read(const char *name, char *buf, size_t buf_size);
 ```c
 int fs_delete(const char *name);
 ```
-- **Description**: Permanently deletes a file or directory from the file table.
-- **Return**: `0` on success, `-1` if the entry is not found.
+- **Description**: Permanently deletes a file or an empty directory from the file table.
+- **Return**: `0` on success, `-1` if the entry is not found, `-2` if the directory is not empty.
 
 ---
 

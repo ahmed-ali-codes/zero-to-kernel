@@ -51,6 +51,30 @@ static int fs_free_slot(void) {
     return -1;
 }
 
+/* A new entry needs a non-empty name inside a directory that exists. */
+static int fs_parent_exists(const char *path) {
+    char parent[FS_MAX_FILENAME];
+    const char *slash = strrchr(path, '/');
+    if (!slash || slash[1] == '\0') return 0;
+    size_t len = (size_t)(slash - path);
+    if (len == 0) return 1;                 /* directly under "/" */
+    if (len >= sizeof(parent)) return 0;
+    strncpy(parent, path, len);
+    parent[len] = '\0';
+    return fs_is_dir(parent);
+}
+
+static int fs_dir_is_empty(const char *dir) {
+    size_t len = strlen(dir);
+    for (int i = 0; i < FS_MAX_FILES; i++) {
+        if (fs_table[i].used && strncmp(fs_table[i].name, dir, len) == 0 &&
+            fs_table[i].name[len] == '/') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 /* --------------------------------------------------------------------------
  * Public API
  * -------------------------------------------------------------------------- */
@@ -73,6 +97,10 @@ int fs_create(const char *name) {
         terminal_printf("Error: file '%s' already exists.\n", name);
         return -1;
     }
+    if (!fs_parent_exists(name)) {
+        terminal_printf("Error: no such directory for '%s'.\n", name);
+        return -1;
+    }
     int slot = fs_free_slot();
     if (slot < 0) {
         terminal_writestring("Error: filesystem full (max 32 files).\n");
@@ -91,6 +119,7 @@ int fs_create_dir(const char *name) {
     if (!name || strlen(name) == 0) return -1;
     if (strlen(name) >= FS_MAX_FILENAME) return -1;
     if (fs_find(name) >= 0) return -1;
+    if (!fs_parent_exists(name)) return -1;
     int slot = fs_free_slot();
     if (slot < 0) return -1;
 
@@ -215,6 +244,7 @@ void fs_list_notes(const char *dir) {
 int fs_delete(const char *name) {
     int idx = fs_find(name);
     if (idx < 0) return -1;
+    if (fs_table[idx].is_dir && !fs_dir_is_empty(name)) return -2;
     memset(&fs_table[idx], 0, sizeof(file_entry_t));
     return 0;
 }

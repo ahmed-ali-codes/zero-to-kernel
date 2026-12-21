@@ -51,7 +51,8 @@ void fs_list_notes(const char *dir);
 /* Get the total number of files currently stored */
 int fs_get_total_files(void);
 
-/* Delete a file. Returns 0 on success, -1 if not found. */
+/* Delete a file or empty directory. Returns 0 on success, -1 if not found,
+ * -2 if it is a directory that still has entries. */
 int fs_delete(const char *name);
 
 /* Print a hierarchical directory tree visualization starting from the specified directory */

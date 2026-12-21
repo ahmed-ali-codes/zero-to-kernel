@@ -9,6 +9,7 @@
 #include "../include/timer.h"
 #include "../include/idt.h"
 #include "../include/pic.h"
+#include "../include/sound.h"
 #include "../include/task.h"
 
 /* The PIT has an internal clock running at 1193180 Hz */
@@ -28,6 +29,7 @@ static void timer_irq_handler(registers_t *regs) {
     (void)regs;
     timer_ticks++;
     task_tick(timer_ticks);
+    sound_tick();
 }
 
 /* --------------------------------------------------------------------------

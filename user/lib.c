@@ -124,6 +124,7 @@ const char *error_text(int error) {
         case ERR_DAMAGED:       return "damaged file";
         case ERR_NO_GRAPHICS:   return "needs graphics, but MiniOS runs in text mode";
         case ERR_TOO_MANY:      return "too many are open";
+        case ERR_NO_SOUND:      return "no sound card";
         default:                return "not possible";
     }
 }
@@ -222,6 +223,35 @@ void free(void *memory) {
             b = next;
         }
     }
+}
+
+/* --------------------------------------------------------------------------
+ * Sound
+ * -------------------------------------------------------------------------- */
+int play(const int16_t *samples, int frames) { return CALL(SYS_SOUND, samples, frames, 0, 0); }
+int volume(int percent)                      { return CALL(SYS_VOLUME, percent, 0, 0, 0); }
+
+int beep(int frequency, int ms) {
+    enum { FRAMES = 480, LOUD = 9000, SOFT_EDGE = 240 };       /* 10 ms at a time */
+    int16_t  samples[FRAMES * 2];
+    uint32_t wave = 0, step = (uint32_t)frequency * (65536 * 16 / SOUND_RATE) +
+                              (uint32_t)frequency * (65536 * 16 % SOUND_RATE) / SOUND_RATE;
+    int total = ms * (SOUND_RATE / 1000);
+    for (int done = 0; done < total; ) {
+        int n = 0;
+        for (; n < FRAMES && done < total; n++, done++) {
+            int at = (int)(wave / 16 % 65536), level = 0;
+            if (frequency) level = (at < 32768 ? at : 65535 - at) * 2 * LOUD / 32768 - LOUD;
+            /* Starting or ending suddenly would click */
+            int edge = done < total - done ? done : total - done;
+            if (edge < SOFT_EDGE) level = level * edge / SOFT_EDGE;
+            samples[n * 2] = samples[n * 2 + 1] = (int16_t)level;
+            wave += step;
+        }
+        int result = play(samples, n);
+        if (result < 0) return result;
+    }
+    return 0;
 }
 
 /* --------------------------------------------------------------------------

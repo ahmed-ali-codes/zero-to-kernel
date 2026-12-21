@@ -33,6 +33,7 @@
 #include "../include/keyboard.h"
 #include "../include/mouse.h"
 #include "../include/filesystem.h"
+#include "../include/sound.h"
 #include "../include/timer.h"
 
 /* --------------------------------------------------------------------------
@@ -154,7 +155,10 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     mouse_install();
     ok("PS/2 Mouse driver with scroll wheel (IRQ12)");
 
-    /* 10. Filesystem */
+    /* 10. Sound */
+    if (sound_init() == 0) ok("Sound card (AC'97)");
+
+    /* 11. Filesystem */
     ok(fs_init());
     if (!fs_on_disk()) program_copy_builtins();
 
@@ -164,7 +168,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     terminal_writestring(" Boot complete. Type 'cmds' for available commands.\n");
     terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
 
-    /* 11. Desktop or shell — from here on interrupts are welcome */
+    /* 12. Desktop or shell — from here on interrupts are welcome */
     __asm__ volatile ("sti");
     desktop_run();                /* returns if there are no graphics */
     run_shell();

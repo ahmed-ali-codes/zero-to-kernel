@@ -45,6 +45,13 @@ void     get_cursor(int *row, int *col);
 void     put_at(int row, int col, const char *text, size_t length);
 void     hold_output(int on);                    /* of background programs */
 
+/* Sound: 48000 frames per second, each one sample for the left and one for the
+ * right. The program can go on while it is played. */
+#define SOUND_RATE  48000
+int      play(const int16_t *samples, int frames);
+int      beep(int frequency, int ms);            /* in Hz; 0 = silence */
+int      volume(int percent);                    /* -1 = only tell it */
+
 /* Copy and paste */
 int      copy_text(const char *text, size_t length);
 int      paste_text(char **text);                /* adds a '\0'; free() it. Returns the length */

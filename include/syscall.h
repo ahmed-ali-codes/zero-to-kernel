@@ -98,6 +98,15 @@
                                                             fills the buffer
                                                             as far as it goes  */
 
+/* Sound */
+#define SYS_SOUND         38   /* (samples, frames)         play this. A frame is
+                                                            two 16-bit samples,
+                                                            left and right;
+                                                            48000 per second.
+                                                            Waits if more than
+                                                            170 ms are queued  */
+#define SYS_VOLUME        39   /* (0 to 100, or -1)         the volume         */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 
@@ -120,6 +129,7 @@
 #define ERR_DAMAGED        (-14)
 #define ERR_TOO_MANY       (-15)
 #define ERR_NO_GRAPHICS    (-16)
+#define ERR_NO_SOUND       (-17)
 
 /* --------------------------------------------------------------------------
  * Data passed between the kernel and programs

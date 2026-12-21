@@ -17,6 +17,7 @@
 #include "../include/power.h"
 #include "../include/program.h"
 #include "../include/rtc.h"
+#include "../include/sound.h"
 #include "../include/task.h"
 #include "../include/terminal.h"
 #include "../include/timer.h"
@@ -231,6 +232,11 @@ static int sys_paste(uint32_t buffer, uint32_t size) {
     return (int)length;
 }
 
+static int sys_sound(uint32_t samples, uint32_t frames) {
+    if (frames > MAX_FILE_SIZE / 4 || samples % 2 || !readable(samples, frames * 4)) return ERR_FAILED;
+    return sound_play((const int16_t *)samples, frames);
+}
+
 static int system_call(const registers_t *r) {
     switch (r->eax) {
         case SYS_EXIT:
@@ -281,6 +287,8 @@ static int system_call(const registers_t *r) {
         case SYS_WINDOW_CLOSE: return window_close((int)r->ebx);
         case SYS_COPY:         return sys_copy(r->ebx, r->ecx);
         case SYS_PASTE:        return sys_paste(r->ebx, r->ecx);
+        case SYS_SOUND:        return sys_sound(r->ebx, r->ecx);
+        case SYS_VOLUME:       return sound_volume((int)r->ebx);
         case SYS_TERMINAL:     return sys_terminal(r->ebx);
 
         case SYS_TIME:

@@ -13,6 +13,7 @@
 #include "../include/memory.h"
 #include "../include/paging.h"
 #include "../include/pmm.h"
+#include "../include/sound.h"
 #include "../include/terminal.h"
 #include "../include/syscall.h"
 #include "../include/timer.h"
@@ -144,6 +145,7 @@ void task_exit(int code) {
     interrupts_off();
     terminal_hold(0);
     window_close_all_of(current);
+    sound_task_ended(current, tasks[current].killed);
     desktop_task_ended();
     for (int i = 1; i < TASK_MAX; i++) {
         if (tasks[i].state != UNUSED && tasks[i].parent == current) tasks[i].parent = 0;

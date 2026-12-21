@@ -17,6 +17,7 @@
 # Options:
 #   RAM=128M     — memory given to the virtual machine (default 32M)
 #   DISK=256M    — size of a new disk, 16M to 2047M (default 64M)
+#   SOUND=none   — QEMU sound driver, normally found automatically
 #
 # Requirements (install via bootstrap.sh):
 #   i686-elf-gcc   cross-compiler (on Linux the system gcc also works)
@@ -127,6 +128,7 @@ C_SRCS := \
     kernel/keyboard.c   \
     kernel/mouse.c      \
     kernel/pci.c        \
+    kernel/sound.c      \
     kernel/ata.c        \
     kernel/fat.c        \
     kernel/ramfs.c      \
@@ -248,7 +250,10 @@ $(BUILD_DIR)/%.o: %.asm
 # Run in QEMU
 # --------------------------------------------------------------------------
 QEMU_MACHINE = -cdrom $(ISO_DIR)/minios.iso -boot d -m $(RAM) -vga std \
-               -drive file=$(DISK_IMG),format=raw,if=ide,index=0,media=disk
+               -drive file=$(DISK_IMG),format=raw,if=ide,index=0,media=disk \
+               -audiodev $(SOUND),id=sound -device AC97,audiodev=sound
+
+SOUND ?= $(shell tools/sound_driver.sh $(QEMU))
 
 .PHONY: run
 run: iso disk

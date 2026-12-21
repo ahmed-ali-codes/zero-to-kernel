@@ -77,29 +77,27 @@ static int same_name(const char *a, const char *b) {
 }
 
 /* --------------------------------------------------------------------------
- * The FAT, through a one-sector cache
+ * The FAT. All of it is kept in memory (at most 128 KB); fat_sync() writes the
+ * sectors that have changed.
  * -------------------------------------------------------------------------- */
-static uint8_t  fat_buf[SECTOR_SIZE];
-static uint32_t fat_loaded;             /* sector in fat_buf, relative to the FAT */
-static int      fat_dirty;
-#define NOTHING_LOADED 0xFFFFFFFF
+#define PER_SECTOR   (SECTOR_SIZE / 2)
+#define FAT_SECTORS  256                /* the most a FAT16 disk can use */
+
+static uint16_t *fat = 0;
+static uint8_t   fat_changed[FAT_SECTORS];
 
 static int fat_sync(void) {
-    if (!fat_dirty) return 0;
-    for (uint32_t i = 0; i < fat_copies; i++) {
-        if (ata_write(fat_start + i * fat_sectors + fat_loaded, 1, fat_buf) < 0) return -1;
+    for (uint32_t i = 0; i < FAT_SECTORS; i++) {
+        if (!fat_changed[i]) continue;
+        uint32_t end = i;
+        while (end < FAT_SECTORS && fat_changed[end]) end++;
+        for (uint32_t copy = 0; copy < fat_copies; copy++) {
+            if (ata_write(fat_start + copy * fat_sectors + i, end - i,
+                          fat + i * PER_SECTOR) < 0) return -1;
+        }
+        memset(fat_changed + i, 0, end - i);
+        i = end;
     }
-    fat_dirty = 0;
-    return 0;
-}
-
-static int fat_load(uint32_t cluster) {
-    uint32_t sector = cluster / (SECTOR_SIZE / 2);
-    if (sector == fat_loaded) return 0;
-    if (fat_sync() < 0) return -1;
-    fat_loaded = NOTHING_LOADED;
-    if (ata_read(fat_start + sector, 1, fat_buf) < 0) return -1;
-    fat_loaded = sector;
     return 0;
 }
 
@@ -107,28 +105,19 @@ static int valid_cluster(uint32_t c) {
     return c >= CLUSTER_FIRST && c < cluster_limit;
 }
 
-/* Value stored for a cluster, or -1 on a disk error */
-static int fat_get(uint32_t cluster) {
-    if (fat_load(cluster) < 0) return -1;
-    return (int)get16(fat_buf + cluster % (SECTOR_SIZE / 2) * 2);
-}
-
-static int fat_set(uint32_t cluster, uint32_t value) {
-    if (fat_load(cluster) < 0) return -1;
-    put16(fat_buf + cluster % (SECTOR_SIZE / 2) * 2, value);
-    fat_dirty = 1;
-    return 0;
+static void fat_set(uint32_t cluster, uint32_t value) {
+    fat[cluster] = (uint16_t)value;
+    fat_changed[cluster / PER_SECTOR] = 1;
 }
 
 static int free_chain(uint32_t cluster) {
     while (valid_cluster(cluster)) {
-        int next = fat_get(cluster);
-        if (next < 0) return ERR_IO;
+        uint32_t next = fat[cluster];
         if (next == CLUSTER_FREE) break;      /* damaged chain, stop here */
-        if (fat_set(cluster, CLUSTER_FREE) < 0) return ERR_IO;
+        fat_set(cluster, CLUSTER_FREE);
         free_clusters++;
         if (cluster < next_free) next_free = cluster;
-        cluster = (uint32_t)next;
+        cluster = next;
     }
     return fat_sync() < 0 ? ERR_IO : FS_OK;
 }
@@ -140,23 +129,32 @@ static int alloc_chain(uint32_t count, uint32_t *first) {
     if (count > free_clusters) return ERR_NO_SPACE;
 
     for (uint32_t c = next_free; count > 0; c++) {
-        int value = c < cluster_limit ? fat_get(c) : -1;
-        if (value < 0) {
+        if (c >= cluster_limit) {
             free_chain(*first);
-            return c < cluster_limit ? ERR_IO : ERR_NO_SPACE;
+            return ERR_NO_SPACE;
         }
-        if (value != CLUSTER_FREE) continue;
-        if (fat_set(c, CLUSTER_END) < 0 || (last && fat_set(last, c) < 0)) {
-            free_chain(*first);
-            return ERR_IO;
-        }
-        if (!last) *first = c;
+        if (fat[c] != CLUSTER_FREE) continue;
+        fat_set(c, CLUSTER_END);
+        if (last) fat_set(last, c);
+        else *first = c;
         last = c;
         next_free = c + 1;
         free_clusters--;
         count--;
     }
     return FS_OK;
+}
+
+/* How many clusters, at most `max`, follow each other on the disk from here
+ * on? Those can be read or written at once. *cluster becomes the one after. */
+static uint32_t take_run(uint32_t *cluster, uint32_t max) {
+    uint32_t count = 0, c = *cluster;
+    do {
+        count++;
+        c = fat[c];
+    } while (count < max && c == *cluster + count && valid_cluster(c));
+    *cluster = c;
+    return count;
 }
 
 static uint32_t cluster_lba(uint32_t cluster) {
@@ -166,10 +164,31 @@ static uint32_t cluster_lba(uint32_t cluster) {
 /* --------------------------------------------------------------------------
  * Directory entries, addressed as (directory, index)
  * -------------------------------------------------------------------------- */
-static uint8_t  dir_buf[SECTOR_SIZE];
-static uint32_t dir_loaded = NOTHING_LOADED;   /* disk sector in dir_buf */
+#define CACHE_SECTORS  64
+#define NOT_USED       0                /* that is the boot sector */
+static uint8_t  cache[CACHE_SECTORS][SECTOR_SIZE] __attribute__((aligned(4)));
+static uint32_t cached[CACHE_SECTORS];  /* disk sector in each place */
 
-/* Find the sector that holds an entry. Returns 0, 1 past the end, or -1. */
+/* The contents of a directory's sector, or NULL on a disk error. Valid until
+ * the next call. */
+static uint8_t *dir_sector(uint32_t lba) {
+    uint32_t place = lba % CACHE_SECTORS;
+    if (cached[place] != lba) {
+        cached[place] = NOT_USED;
+        if (ata_read(lba, 1, cache[place]) < 0) return 0;
+        cached[place] = lba;
+    }
+    return cache[place];
+}
+
+/* These sectors now hold something else */
+static void forget_sectors(uint32_t lba, uint32_t count) {
+    for (uint32_t i = 0; i < CACHE_SECTORS; i++) {
+        if (cached[i] >= lba && cached[i] - lba < count) cached[i] = NOT_USED;
+    }
+}
+
+/* Find the sector that holds an entry. Returns 0, or 1 past the end. */
 static int entry_sector(uint32_t dir, uint32_t index, uint32_t *lba) {
     uint32_t sector = index / ENTRIES_PER_SECTOR;
     if (dir == ROOT_DIR) {
@@ -177,9 +196,7 @@ static int entry_sector(uint32_t dir, uint32_t index, uint32_t *lba) {
         return sector < root_sectors ? 0 : 1;
     }
     for (uint32_t n = sector / sectors_per_cluster; n > 0; n--) {
-        int next = fat_get(dir);
-        if (next < 0) return -1;
-        dir = (uint32_t)next;
+        dir = fat[dir];
         if (!valid_cluster(dir)) return 1;
     }
     *lba = cluster_lba(dir) + sector % sectors_per_cluster;
@@ -190,21 +207,20 @@ static int read_entry(uint32_t dir, uint32_t index, uint8_t *raw) {
     uint32_t lba;
     int result = entry_sector(dir, index, &lba);
     if (result != 0) return result;
-    if (lba != dir_loaded) {
-        dir_loaded = NOTHING_LOADED;
-        if (ata_read(lba, 1, dir_buf) < 0) return -1;
-        dir_loaded = lba;
-    }
-    memcpy(raw, dir_buf + index % ENTRIES_PER_SECTOR * ENTRY_SIZE, ENTRY_SIZE);
+    const uint8_t *sector = dir_sector(lba);
+    if (!sector) return -1;
+    memcpy(raw, sector + index % ENTRIES_PER_SECTOR * ENTRY_SIZE, ENTRY_SIZE);
     return 0;
 }
 
 static int write_entry(uint32_t dir, uint32_t index, const uint8_t *raw) {
-    uint8_t old[ENTRY_SIZE];
-    if (read_entry(dir, index, old) != 0) return -1;      /* fills dir_buf */
-    memcpy(dir_buf + index % ENTRIES_PER_SECTOR * ENTRY_SIZE, raw, ENTRY_SIZE);
-    if (ata_write(dir_loaded, 1, dir_buf) < 0) {
-        dir_loaded = NOTHING_LOADED;
+    uint32_t lba;
+    if (entry_sector(dir, index, &lba) != 0) return -1;
+    uint8_t *sector = dir_sector(lba);
+    if (!sector) return -1;
+    memcpy(sector + index % ENTRIES_PER_SECTOR * ENTRY_SIZE, raw, ENTRY_SIZE);
+    if (ata_write(lba, 1, sector) < 0) {
+        forget_sectors(lba, 1);
         return -1;
     }
     return 0;
@@ -404,7 +420,7 @@ static int clear_cluster(uint32_t cluster) {
     memset(zero, 0, sizeof(zero));
     for (uint32_t s = 0; s < sectors_per_cluster; s++) {
         uint32_t lba = cluster_lba(cluster) + s;
-        if (lba == dir_loaded) dir_loaded = NOTHING_LOADED;
+        forget_sectors(lba, 1);
         if (ata_write(lba, 1, zero) < 0) return -1;
     }
     return 0;
@@ -420,13 +436,9 @@ static int grow_dir(uint32_t dir) {
         free_chain(added);
         return ERR_IO;
     }
-    for (;;) {
-        int next = fat_get(dir);
-        if (next < 0) return ERR_IO;
-        if (!valid_cluster((uint32_t)next)) break;
-        dir = (uint32_t)next;
-    }
-    return fat_set(dir, added) < 0 || fat_sync() < 0 ? ERR_IO : FS_OK;
+    while (valid_cluster(fat[dir])) dir = fat[dir];
+    fat_set(dir, added);
+    return fat_sync() < 0 ? ERR_IO : FS_OK;
 }
 
 /* Find `count` free entries in a row, growing the directory if needed */
@@ -533,47 +545,48 @@ static int fat_read(const char *path, uint32_t offset, void *buf, uint32_t len) 
     if (len > size - offset) len = size - offset;
 
     uint32_t cluster = start_cluster(&f);
-    uint32_t left = len;
-    for (; left > 0; ) {
+    for (; offset >= cluster_bytes; offset -= cluster_bytes) {
         if (!valid_cluster(cluster)) return ERR_IO;
-        if (offset >= cluster_bytes) {
-            offset -= cluster_bytes;
-        } else {
-            /* Whole sectors go straight to the caller, partial ones through
-             * a temporary buffer */
-            while (left > 0 && offset < cluster_bytes) {
-                uint32_t lba    = cluster_lba(cluster) + offset / SECTOR_SIZE;
-                uint32_t within = offset % SECTOR_SIZE;
-                uint32_t n;
-                if (within == 0 && left >= SECTOR_SIZE) {
-                    uint32_t room  = (cluster_bytes - offset) / SECTOR_SIZE;
-                    uint32_t count = left / SECTOR_SIZE < room ? left / SECTOR_SIZE : room;
-                    if (ata_read(lba, count, out) < 0) return ERR_IO;
-                    n = count * SECTOR_SIZE;
-                } else {
-                    uint8_t sector[SECTOR_SIZE];
-                    if (ata_read(lba, 1, sector) < 0) return ERR_IO;
-                    n = SECTOR_SIZE - within < left ? SECTOR_SIZE - within : left;
-                    memcpy(out, sector + within, n);
-                }
-                out    += n;
-                offset += n;
-                left   -= n;
+        cluster = fat[cluster];
+    }
+    for (uint32_t left = len; left > 0; ) {
+        if (!valid_cluster(cluster)) return ERR_IO;
+        uint32_t lba  = cluster_lba(cluster) + offset / SECTOR_SIZE;
+        uint32_t room = take_run(&cluster, (offset + left + cluster_bytes - 1) / cluster_bytes) *
+                        cluster_bytes - offset;
+        uint32_t within = offset % SECTOR_SIZE;
+        offset = 0;
+        if (room > left) room = left;
+        left -= room;
+
+        /* Whole sectors go straight to the caller, the parts before and after
+         * them through a temporary buffer */
+        while (room > 0) {
+            uint32_t n = room / SECTOR_SIZE * SECTOR_SIZE;
+            if (within == 0 && n > 0) {
+                if (ata_read(lba, n / SECTOR_SIZE, out) < 0) return ERR_IO;
+            } else {
+                uint8_t sector[SECTOR_SIZE];
+                if (ata_read(lba, 1, sector) < 0) return ERR_IO;
+                n = SECTOR_SIZE - within < room ? SECTOR_SIZE - within : room;
+                memcpy(out, sector + within, n);
             }
-            offset = 0;
+            lba   += (within + n) / SECTOR_SIZE;
+            within = 0;
+            out   += n;
+            room  -= n;
         }
-        int next = fat_get(cluster);
-        if (next < 0) return ERR_IO;
-        cluster = (uint32_t)next;
     }
     return (int)len;
 }
 
 static int write_chain(uint32_t cluster, const uint8_t *data, uint32_t len) {
     while (len > 0) {
-        uint32_t n     = len < cluster_bytes ? len : cluster_bytes;
-        uint32_t whole = n / SECTOR_SIZE;
         uint32_t lba   = cluster_lba(cluster);
+        uint32_t count = take_run(&cluster, (len + cluster_bytes - 1) / cluster_bytes);
+        uint32_t n     = len < count * cluster_bytes ? len : count * cluster_bytes;
+        uint32_t whole = n / SECTOR_SIZE;
+        forget_sectors(lba, count * sectors_per_cluster);
         if (whole && ata_write(lba, whole, data) < 0) return -1;
         if (n % SECTOR_SIZE) {
             uint8_t sector[SECTOR_SIZE];
@@ -583,9 +596,6 @@ static int write_chain(uint32_t cluster, const uint8_t *data, uint32_t len) {
         }
         data += n;
         len  -= n;
-        int next = fat_get(cluster);
-        if (next < 0) return -1;
-        cluster = (uint32_t)next;
     }
     return 0;
 }
@@ -671,7 +681,6 @@ const fs_backend_t fat_backend = {
  * -------------------------------------------------------------------------- */
 int fat_mount(void) {
     uint8_t boot[SECTOR_SIZE];
-    fat_loaded = NOTHING_LOADED;
     if (ata_read(0, 1, boot) < 0) return -1;
     if (boot[510] != 0x55 || boot[511] != 0xAA) return -1;
 
@@ -700,12 +709,18 @@ int fat_mount(void) {
     cluster_limit = clusters + CLUSTER_FIRST;
     if (cluster_limit > fat_sectors * (SECTOR_SIZE / 2)) return -1;
 
+    uint32_t used = (cluster_limit + PER_SECTOR - 1) / PER_SECTOR;
+    fat = kmalloc(used * SECTOR_SIZE);
+    if (!fat) return -1;
+    if (ata_read(fat_start, used, fat) < 0) {
+        kfree(fat);
+        return -1;
+    }
+
     free_clusters = 0;
     next_free     = cluster_limit;
     for (uint32_t c = CLUSTER_FIRST; c < cluster_limit; c++) {
-        int value = fat_get(c);
-        if (value < 0) return -1;
-        if (value != CLUSTER_FREE) continue;
+        if (fat[c] != CLUSTER_FREE) continue;
         if (free_clusters++ == 0) next_free = c;
     }
     return 0;

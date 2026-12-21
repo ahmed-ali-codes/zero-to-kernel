@@ -11,7 +11,7 @@
 #include "../include/memory.h"
 #include "../include/paging.h"
 #include "../include/pmm.h"
-#include "../include/screen.h"
+#include "../include/terminal.h"
 #include "../include/task.h"
 
 typedef struct __attribute__((packed)) {
@@ -50,15 +50,15 @@ typedef struct __attribute__((packed)) {
 #define ARGS_MAX           16
 #define LINE_MAX           256
 
-/* Load all segments. Returns NULL on success or the reason for failure. */
-static const char *load_segments(uint32_t *space, const uint8_t *file, uint32_t size,
-                                 uint32_t *entry, uint32_t *end) {
+/* Load all segments. Returns 0 or an error. */
+static int load_segments(uint32_t *space, const uint8_t *file, uint32_t size,
+                         uint32_t *entry, uint32_t *end) {
     const elf_header_t *h = (const elf_header_t *)file;
-    if (size < sizeof(*h) || memcmp(h->magic, "\x7F" "ELF", 4) != 0) return "not a program";
+    if (size < sizeof(*h) || memcmp(h->magic, "\x7F" "ELF", 4) != 0) return ERR_NOT_PROGRAM;
     if (h->bits != 1 || h->byte_order != 1 || h->type != 2 || h->machine != 3 ||
-        h->segment_entry_size != sizeof(elf_segment_t)) return "built for another system";
+        h->segment_entry_size != sizeof(elf_segment_t)) return ERR_OTHER_SYSTEM;
     if (h->segments_offset > size ||
-        h->segment_count > (size - h->segments_offset) / sizeof(elf_segment_t)) return "damaged file";
+        h->segment_count > (size - h->segments_offset) / sizeof(elf_segment_t)) return ERR_DAMAGED;
 
     const elf_segment_t *s = (const elf_segment_t *)(file + h->segments_offset);
     *entry = h->entry;
@@ -66,13 +66,13 @@ static const char *load_segments(uint32_t *space, const uint8_t *file, uint32_t 
     for (int i = 0; i < h->segment_count; i++, s++) {
         if (s->type != SEGMENT_LOAD || s->memory_size == 0) continue;
         if (s->file_size > s->memory_size || s->offset > size ||
-            s->file_size > size - s->offset) return "damaged file";
+            s->file_size > size - s->offset) return ERR_DAMAGED;
         if (s->address < USER_START || s->address >= PROGRAM_LIMIT ||
-            s->memory_size > PROGRAM_LIMIT - s->address) return "wrong load address";
+            s->memory_size > PROGRAM_LIMIT - s->address) return ERR_OTHER_SYSTEM;
 
         uint32_t segment_end = s->address + s->memory_size;
         for (uint32_t page = s->address & ~(PAGE_SIZE - 1); page < segment_end; page += PAGE_SIZE) {
-            if (paging_map(space, page, s->flags & SEGMENT_WRITABLE) < 0) return "out of memory";
+            if (paging_map(space, page, s->flags & SEGMENT_WRITABLE) < 0) return ERR_NO_MEMORY;
         }
         paging_copy_to(space, s->address, file + s->offset, s->file_size);
         if (segment_end > *end) *end = segment_end;
@@ -117,26 +117,67 @@ static int build_stack(uint32_t *space, const char *line, uint32_t *stack) {
     return 0;
 }
 
-int program_start(const char *path, const char *line, const char *cwd) {
-    int size, id = -1;
+static int start(const char *name, const void *file, uint32_t size, const char *line,
+                 const char *cwd, terminal_t *terminal) {
     uint32_t entry, end, stack;
-    const char *problem = "could not read the file";
+    uint32_t *space = paging_create();
+    if (!space) return ERR_NO_MEMORY;
 
-    char *file = fs_load(path, &size);
-    if (file) {
-        uint32_t *space = paging_create();
-        problem = "out of memory";
-        if (space) {
-            problem = load_segments(space, (const uint8_t *)file, (uint32_t)size, &entry, &end);
-            if (!problem && build_stack(space, line, &stack) < 0) problem = "out of memory";
-            if (!problem) {
-                id = task_create(strrchr(path, '/') + 1, cwd, space, entry, stack, end);
-                if (id < 0) problem = "too many programs are running";
-            }
-            if (id < 0) paging_destroy(space);
-        }
-        kfree(file);
+    int result = load_segments(space, file, size, &entry, &end);
+    if (result == 0 && build_stack(space, line, &stack) < 0) result = ERR_NO_MEMORY;
+    if (result == 0) {
+        result = task_create(name, cwd, terminal, space, entry, stack, end);
+        if (result < 0) result = ERR_TOO_MANY;
     }
-    if (id < 0) terminal_printf("Error: cannot run '%s': %s.\n", path, problem);
+    if (result < 0) paging_destroy(space);
+    return result;
+}
+
+/* --------------------------------------------------------------------------
+ * Built-in programs: copies of all programs that are part of the kernel file,
+ * so MiniOS also works without a disk. The table is made by the Makefile.
+ * -------------------------------------------------------------------------- */
+typedef struct {
+    const char *name;               /* NULL ends the table */
+    const void *data;
+    uint32_t    size;
+} builtin_t;
+
+extern const builtin_t builtin_programs[];
+
+static const builtin_t *find_builtin(const char *name) {
+    for (const builtin_t *b = builtin_programs; b->name; b++) {
+        if (strcmp(b->name, name) == 0) return b;
+    }
+    return 0;
+}
+
+int program_start(const char *path, const char *line, const char *cwd, terminal_t *terminal) {
+    char  parent[PATH_MAX];
+    void *file;
+    const char *name = path_split(path, parent);
+    int size = fs_load(path, &file);
+    if (size >= 0) {
+        int id = start(name, file, (uint32_t)size, line, cwd, terminal);
+        kfree(file);
+        return id;
+    }
+    const builtin_t *b = strcmp(parent, "/bin") == 0 ? find_builtin(name) : 0;
+    return b ? start(name, b->data, b->size, line, cwd, terminal) : size;
+}
+
+int program_start_shell(terminal_t *terminal) {
+    const builtin_t *b = find_builtin("shell");
+    int id = start("shell", b->data, b->size, "shell", "/root", terminal);
+    if (id > 0) terminal->shell = terminal->foreground = id;
     return id;
+}
+
+void program_copy_builtins(void) {
+    char path[PATH_MAX];
+    fs_create("/bin", 1);
+    for (const builtin_t *b = builtin_programs; b->name; b++) {
+        path_resolve("/bin", b->name, path);
+        if (fs_create(path, 0) == 0) fs_write(path, b->data, b->size);
+    }
 }

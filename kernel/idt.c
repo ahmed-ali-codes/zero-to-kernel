@@ -13,7 +13,7 @@
  * ============================================================================ */
 
 #include "../include/idt.h"
-#include "../include/screen.h"
+#include "../include/terminal.h"
 #include "../include/pic.h"
 #include "../include/memory.h"
 #include "../include/syscall.h"
@@ -182,6 +182,7 @@ void isr_handler(registers_t *regs) {
     }
 
     /* The kernel itself failed: print and halt */
+    terminal_emergency();
     terminal_setcolor(COLOR_WHITE, COLOR_RED);
     terminal_writestring("\n*** KERNEL EXCEPTION ***\n");
     if (num < 32) {

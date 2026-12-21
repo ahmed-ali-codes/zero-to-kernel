@@ -6,26 +6,131 @@
  *
  * A program puts the call number in EAX and up to four arguments in EBX, ECX,
  * EDX and ESI, then runs "int 0x80". The result comes back in EAX; negative
- * means the call failed. Paths are relative to the directory the program was
- * started in.
+ * means the call failed (see the ERR_ codes). Paths are relative to the
+ * program's current directory.
+ *
+ * Never change a number: programs already on somebody's disk use them.
  * ============================================================================ */
 
 #ifndef SYSCALL_H
 #define SYSCALL_H
 
+#include <stdint.h>
+#include "path.h"
+
+#define SYSCALL_VECTOR  0x80
+
+/* Running */
 #define SYS_EXIT        0   /* (code)                       does not return    */
-#define SYS_WRITE       1   /* (text, length)               print on screen    */
-#define SYS_READ_KEY    2   /* ()                           wait for a key; -1
-                                                            in the background  */
 #define SYS_SLEEP       3   /* (milliseconds)                                  */
 #define SYS_UPTIME      4   /* ()                           milliseconds       */
 #define SYS_ID          5   /* ()                           own task id        */
+#define SYS_GROW        9   /* (bytes)                      more memory: start
+                                                            address, or 0      */
+/* Text on the terminal */
+#define SYS_WRITE       1   /* (text, length)               print              */
+#define SYS_READ_KEY    2   /* ()                           wait for a key; an
+                                                            error in the
+                                                            background         */
+#define SYS_CLEAR      10   /* ()                                              */
+#define SYS_COLOR      11   /* (text, background)           see colors.h       */
+#define SYS_CURSOR     12   /* (row, column)                move it, -1 leaves
+                                                            it; row * 256 +
+                                                            column             */
+#define SYS_PUT_AT     13   /* (row, column, text, length)  without moving the
+                                                            cursor             */
+#define SYS_HOLD       14   /* (on)                         make background
+                                                            programs wait
+                                                            before printing    */
+/* Files */
 #define SYS_FILE_SIZE   6   /* (path)                       bytes              */
 #define SYS_READ_FILE   7   /* (path, offset, buffer, size) bytes read         */
 #define SYS_WRITE_FILE  8   /* (path, data, size)           replaces the file  */
-#define SYS_GROW        9   /* (bytes)                      more memory: start
-                                                            address, or 0      */
+#define SYS_FILE_INFO  15   /* (path, file_info_t *)                           */
+#define SYS_LIST_DIR   16   /* (path, file_info_t *, max)   entries in there   */
+#define SYS_CREATE     17   /* (path, is_directory)                            */
+#define SYS_DELETE     18   /* (path)                                          */
+#define SYS_GO_TO      19   /* (path)                       change directory   */
 
-#define SYSCALL_VECTOR  0x80
+/* Other programs */
+#define SYS_START      20   /* (path, command line)         task id            */
+#define SYS_WAIT       21   /* (id, task_result_t *)        lend it the
+                                                            keyboard until it
+                                                            ends               */
+#define SYS_COLLECT    22   /* (task_result_t *)            id of a program we
+                                                            started that has
+                                                            ended, or 0        */
+#define SYS_KILL       23   /* (id)                                            */
+#define SYS_TASKS      24   /* (task_info_t *, max)         number of tasks    */
+
+/* The machine */
+#define SYS_TIME       25   /* (rtc_time_t *)               date and time      */
+#define SYS_SYSTEM     26   /* (system_info_t *)            memory and disk    */
+#define SYS_POWER      27   /* (POWER_OFF or POWER_RESTART)                    */
+
+#define POWER_OFF      0
+#define POWER_RESTART  1
+
+/* --------------------------------------------------------------------------
+ * Errors
+ * -------------------------------------------------------------------------- */
+#define ERR_FAILED         (-1)     /* impossible request */
+#define ERR_NOT_FOUND      (-2)
+#define ERR_NOT_EMPTY      (-3)
+#define ERR_NO_SPACE       (-4)
+#define ERR_IO             (-5)
+#define ERR_BAD_NAME       (-6)
+#define ERR_EXISTS         (-7)
+#define ERR_NO_DIRECTORY   (-8)
+#define ERR_IS_DIRECTORY   (-9)
+#define ERR_PATH_TOO_LONG  (-10)
+#define ERR_NO_MEMORY      (-11)
+#define ERR_NOT_PROGRAM    (-12)
+#define ERR_OTHER_SYSTEM   (-13)
+#define ERR_DAMAGED        (-14)
+#define ERR_TOO_MANY       (-15)
+
+/* --------------------------------------------------------------------------
+ * Data passed between the kernel and programs
+ * -------------------------------------------------------------------------- */
+#define TASK_NAME_MAX  24
+
+typedef struct {
+    char name[PATH_MAX];            /* without the directory part */
+    int  size;
+    int  is_dir;
+} file_info_t;
+
+typedef enum { TASK_FINISHED, TASK_STOPPED, TASK_CRASHED } task_end_t;
+
+typedef struct {
+    char name[TASK_NAME_MAX];
+    int  end;                       /* task_end_t */
+    int  code;                      /* what main() returned */
+} task_result_t;
+
+typedef enum { TASK_READY, TASK_WAITING, TASK_SLEEPING, TASK_ENDED } task_status_t;
+
+typedef struct {
+    int  id;
+    char name[TASK_NAME_MAX];
+    int  status;                    /* task_status_t */
+} task_info_t;
+
+typedef struct {
+    uint16_t year;                  /* full year, e.g. 2026 */
+    uint8_t  month;                 /* 1-12 */
+    uint8_t  day;                   /* 1-31 */
+    uint8_t  hour;                  /* 0-23 */
+    uint8_t  minute;                /* 0-59 */
+    uint8_t  second;                /* 0-59 */
+} rtc_time_t;
+
+typedef struct {
+    uint32_t ram_kb, ram_free_kb;
+    uint32_t heap_bytes;            /* used by the kernel */
+    uint32_t disk_kb, disk_free_kb;
+    char     storage[32];           /* where files are kept */
+} system_info_t;
 
 #endif /* SYSCALL_H */

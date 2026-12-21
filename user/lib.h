@@ -1,5 +1,8 @@
 /* ============================================================================
  * user/lib.h — Functions for MiniOS programs
+ *
+ * Functions that return an int return a negative ERR_ code on failure;
+ * error_text() turns it into words.
  * ============================================================================ */
 
 #ifndef LIB_H
@@ -7,23 +10,74 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "../include/colors.h"
+#include "../include/keys.h"
+#include "../include/path.h"
 #include "../include/string.h"
+#include "../include/syscall.h"
 
-/* System calls (described in include/syscall.h) */
+/* The terminal is always this large */
+#define SCREEN_COLS  80
+#define SCREEN_ROWS  24
+
+/* Running */
 void     exit(int code) __attribute__((noreturn));
-int      write(const char *text, size_t length);
-int      read_key(void);
 void     sleep_ms(uint32_t milliseconds);
 uint32_t uptime_ms(void);
 int      my_id(void);
+
+/* Printing */
+int      write(const char *text, size_t length);
+void     print(const char *text);
+void     print_char(char c);
+void     print_number(int number);
+void     printf(const char *format, ...);        /* see include/format.h */
+const char *error_text(int error);
+
+/* Terminal */
+int      read_key(void);                         /* fails in the background */
+int      read_line(char *buffer, size_t size);   /* returns the length */
+void     clear_screen(void);
+void     set_color(vga_color_t text, vga_color_t background);
+void     move_cursor(int row, int col);
+void     get_cursor(int *row, int *col);
+void     put_at(int row, int col, const char *text, size_t length);
+void     hold_output(int on);                    /* of background programs */
+
+/* Files */
 int      file_size(const char *path);
 int      read_file(const char *path, uint32_t offset, void *buffer, size_t size);
 int      write_file(const char *path, const void *data, size_t size);
-void    *more_memory(size_t bytes);      /* zeroed; NULL if there is none left */
+int      load_file(const char *path, char **text);   /* adds a '\0'; free() it.
+                                                        Returns the size */
+int      file_info(const char *path, file_info_t *info);
+int      is_directory(const char *path);
+int      create_file(const char *path);
+int      make_directory(const char *path);
+int      delete_file(const char *path);              /* or empty directory */
+int      go_to_directory(const char *path);
+int      read_directory(const char *path, file_info_t **entries);
+                                   /* sorted by name; free() it. Returns how many */
+
+/* Memory */
+void    *more_memory(size_t bytes);              /* zeroed; NULL if none left */
+void    *malloc(size_t bytes);
+void     free(void *memory);
+
+/* Other programs */
+int      start_program(const char *path, const char *line);  /* returns its id */
+int      wait_for(int id, task_result_t *result);
+int      collect(task_result_t *result);         /* id of one that ended, or 0 */
+int      kill(int id);
+int      list_tasks(task_info_t *tasks, int max);
+
+/* The machine */
+int      get_time(rtc_time_t *time);
+int      get_system(system_info_t *info);
+void     power_off(void);
+void     restart(void);
 
 /* Helpers */
-void     print(const char *text);
-void     print_number(int number);
 int      to_number(const char *text);
 
 #endif /* LIB_H */

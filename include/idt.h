@@ -45,6 +45,20 @@ typedef struct __attribute__((packed)) {
 } registers_t;
 
 /* --------------------------------------------------------------------------
+ * Keep interrupts away for a moment:
+ *     uint32_t flags = interrupts_off(); ... interrupts_restore(flags);
+ * -------------------------------------------------------------------------- */
+static inline uint32_t interrupts_off(void) {
+    uint32_t flags;
+    __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static inline void interrupts_restore(uint32_t flags) {
+    __asm__ volatile ("push %0; popf" : : "r"(flags) : "memory", "cc");
+}
+
+/* --------------------------------------------------------------------------
  * Handler function type
  * -------------------------------------------------------------------------- */
 typedef void (*isr_handler_t)(registers_t *regs);

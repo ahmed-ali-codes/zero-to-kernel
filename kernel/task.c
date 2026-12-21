@@ -12,7 +12,7 @@
 #include "../include/memory.h"
 #include "../include/paging.h"
 #include "../include/pmm.h"
-#include "../include/screen.h"
+#include "../include/terminal.h"
 #include "../include/syscall.h"
 #include "../include/timer.h"
 
@@ -27,6 +27,8 @@ typedef struct {
     state_t     state;
     char        name[TASK_NAME_MAX];
     char        cwd[PATH_MAX];
+    int         parent;           /* task that collects the result, 0 = kernel */
+    terminal_t *terminal;         /* NULL = none */
     uint32_t   *space;
     uint32_t   *stack;            /* lowest address of the kernel stack */
     uint32_t    esp;              /* saved while another task runs */
@@ -39,23 +41,12 @@ typedef struct {
 } task_t;
 
 static task_t tasks[TASK_MAX];
-static int current     = 0;
-static int foreground  = 0;       /* program that has the keyboard, 0 = shell */
-static int output_held = 0;
+static int current = 0;
+static char any_ended;            /* event: some task has ended */
 
 /* interrupts.asm */
 extern void task_switch_stack(uint32_t *save_esp, uint32_t new_esp);
 extern void interrupt_return(void);
-
-static uint32_t disable_interrupts(void) {
-    uint32_t flags;
-    __asm__ volatile ("pushf; pop %0; cli" : "=r"(flags) : : "memory");
-    return flags;
-}
-
-static void restore_interrupts(uint32_t flags) {
-    __asm__ volatile ("push %0; popf" : : "r"(flags) : "memory", "cc");
-}
 
 /* --------------------------------------------------------------------------
  * Switching
@@ -72,6 +63,7 @@ static int next_ready(void) {
  * Interrupts must be disabled. */
 static void schedule(void) {
     if (current != 0 && tasks[current].stack[0] != STACK_MARK) {
+        terminal_emergency();
         terminal_writestring("\n*** KERNEL STACK OVERFLOW *** System halted.\n");
         for (;;) __asm__ volatile ("cli; hlt");
     }
@@ -96,13 +88,15 @@ static void schedule(void) {
  * Starting and ending
  * -------------------------------------------------------------------------- */
 void task_init(void) {
-    strcpy(tasks[0].name, "shell");
-    tasks[0].space = paging_kernel_space();
-    tasks[0].state = READY;
+    strcpy(tasks[0].name, "kernel");
+    strcpy(tasks[0].cwd, "/");
+    tasks[0].space    = paging_kernel_space();
+    tasks[0].terminal = &boot_terminal;
+    tasks[0].state    = READY;
 }
 
-int task_create(const char *name, const char *cwd, uint32_t *space,
-                uint32_t entry, uint32_t stack, uint32_t heap) {
+int task_create(const char *name, const char *cwd, terminal_t *terminal,
+                uint32_t *space, uint32_t entry, uint32_t stack, uint32_t heap) {
     int id = 1;
     while (id < TASK_MAX && tasks[id].state != UNUSED) id++;
     if (id == TASK_MAX) return -1;
@@ -133,6 +127,8 @@ int task_create(const char *name, const char *cwd, uint32_t *space,
 
     strncpy(t->name, name, TASK_NAME_MAX - 1);
     strcpy(t->cwd, cwd);
+    t->parent   = current;
+    t->terminal = terminal;
     t->space    = space;
     t->heap_end = heap;
     t->state    = READY;             /* last: from here on it can run */
@@ -140,18 +136,22 @@ int task_create(const char *name, const char *cwd, uint32_t *space,
 }
 
 void task_exit(int code) {
-    disable_interrupts();
+    interrupts_off();
+    terminal_hold(0);
+    for (int i = 1; i < TASK_MAX; i++) {
+        if (tasks[i].state != UNUSED && tasks[i].parent == current) tasks[i].parent = 0;
+    }
     tasks[current].exit_code = code;
     tasks[current].state     = ENDED;
-    task_wake(&tasks[current]);
-    /* The stack in use is released by the shell, after switching away */
+    task_wake(&any_ended);
+    /* The stack in use is released by the parent, after switching away */
     schedule();
     for (;;) { }
 }
 
 void task_crash(const char *reason, uint32_t address) {
     task_t *t = &tasks[current];
-    task_wait_for_output();
+    terminal_wait_for_turn();
     if (!t->killed) {
         t->crashed = 1;
         terminal_printf("\n%s crashed: %s (address 0x%x)\n", t->name, reason, address);
@@ -161,33 +161,77 @@ void task_crash(const char *reason, uint32_t address) {
 
 int task_kill(int id) {
     if (id < 1 || id >= TASK_MAX) return -1;
-    uint32_t flags = disable_interrupts();
+    uint32_t flags = interrupts_off();
     task_t *t = &tasks[id];
     int found = t->state != UNUSED && t->state != ENDED;
     if (found) {
         t->killed = 1;
         t->state  = READY;           /* also ends any waiting */
     }
-    restore_interrupts(flags);
+    interrupts_restore(flags);
     return found ? 0 : -1;
 }
 
-static void release(int id) {
-    paging_destroy(tasks[id].space);
-    pmm_free_pages(tasks[id].stack, KERNEL_STACK_PAGES);
-    tasks[id].state = UNUSED;
+/* Report how a task ended and give its memory back */
+static void release(int id, task_result_t *result) {
+    task_t *t = &tasks[id];
+    strcpy(result->name, t->name);
+    result->code = t->exit_code;
+    result->end  = t->killed ? TASK_STOPPED : t->crashed ? TASK_CRASHED : TASK_FINISHED;
+
+    paging_destroy(t->space);
+    pmm_free_pages(t->stack, KERNEL_STACK_PAGES);
+    t->state = UNUSED;
+}
+
+int task_collect(task_result_t *result) {
+    for (int id = 1; id < TASK_MAX; id++) {
+        if (tasks[id].state != ENDED || tasks[id].parent != current) continue;
+        release(id, result);
+        return id;
+    }
+    return 0;
+}
+
+int task_wait_for(int id, task_result_t *result) {
+    if (id < 1 || id >= TASK_MAX || id == current || tasks[id].state == UNUSED ||
+        tasks[id].parent != current) return ERR_FAILED;
+
+    /* Lend it the keyboard, if it is ours to give */
+    terminal_t *t = tasks[current].terminal;
+    int lend = t && t->foreground == current && tasks[id].terminal == t;
+    if (lend) t->foreground = id;
+
+    uint32_t flags = interrupts_off();
+    while (tasks[id].state != ENDED && !tasks[current].killed) task_wait(&any_ended);
+    interrupts_restore(flags);
+
+    if (lend) t->foreground = current;
+    if (tasks[id].state != ENDED) return ERR_FAILED;
+    release(id, result);
+    return 0;
+}
+
+void task_wait_for_any(void) {
+    uint32_t flags = interrupts_off();
+    int found = 0;
+    for (int id = 1; id < TASK_MAX; id++) {
+        if (tasks[id].state == ENDED && tasks[id].parent == current) found = 1;
+    }
+    if (!found) task_wait(&any_ended);
+    interrupts_restore(flags);
 }
 
 /* --------------------------------------------------------------------------
  * Waiting
  * -------------------------------------------------------------------------- */
 static void block(state_t state) {
-    uint32_t flags = disable_interrupts();
+    uint32_t flags = interrupts_off();
     if (!tasks[current].killed) {
         tasks[current].state = state;
         schedule();
     }
-    restore_interrupts(flags);
+    interrupts_restore(flags);
 }
 
 void task_yield(void) {
@@ -212,15 +256,6 @@ void task_sleep(uint32_t milliseconds) {
     block(SLEEPING);
 }
 
-void task_hold_output(int hold) {
-    output_held = hold;
-    if (!hold) task_wake(&output_held);
-}
-
-void task_wait_for_output(void) {
-    while (output_held && !task_is_foreground() && !task_is_killed()) task_wait(&output_held);
-}
-
 /* --------------------------------------------------------------------------
  * The running task
  * -------------------------------------------------------------------------- */
@@ -229,44 +264,26 @@ const char *task_cwd(void)           { return tasks[current].cwd; }
 uint32_t   *task_space(void)         { return tasks[current].space; }
 uint32_t   *task_heap_end(void)      { return &tasks[current].heap_end; }
 int         task_is_killed(void)     { return tasks[current].killed; }
-int         task_is_foreground(void) { return current == foreground; }
+terminal_t *task_terminal(void)      { return tasks[current].terminal; }
 
-/* --------------------------------------------------------------------------
- * The shell
- * -------------------------------------------------------------------------- */
-void task_run_foreground(int id) {
-    uint32_t flags = disable_interrupts();
-    foreground = id;
-    while (tasks[id].state != ENDED) task_wait(&tasks[id]);
-    foreground = 0;
-    restore_interrupts(flags);
+void task_set_cwd(const char *path)  { strcpy(tasks[current].cwd, path); }
 
-    if (terminal_col() != 0) terminal_putchar('\n');
-    if (tasks[id].killed) {
-        terminal_printf("%s stopped.\n", tasks[id].name);
-    } else if (!tasks[id].crashed && tasks[id].exit_code != 0) {
-        terminal_printf("%s ended with code %d.\n", tasks[id].name, tasks[id].exit_code);
-    }
-    release(id);
-}
-
-void task_clean_up(void) {
-    for (int id = 1; id < TASK_MAX; id++) {
-        if (tasks[id].state != ENDED) continue;
-        const char *how = tasks[id].killed ? "stopped" : tasks[id].crashed ? "crashed" : "finished";
-        if (terminal_col() != 0) terminal_putchar('\n');
-        terminal_printf("[%d] %s %s.\n", id, tasks[id].name, how);
-        release(id);
-    }
-}
-
-void task_print_list(void) {
-    static const char *const names[] = {"", "ready", "waiting", "sleeping", "ended"};
+int task_list(task_info_t *out, int max) {
+    static const task_status_t status[] = {
+        [READY] = TASK_READY, [WAITING] = TASK_WAITING,
+        [SLEEPING] = TASK_SLEEPING, [ENDED] = TASK_ENDED,
+    };
+    int count = 0;
     for (int id = 0; id < TASK_MAX; id++) {
         if (tasks[id].state == UNUSED) continue;
-        terminal_printf("  [%d] %-24s %s\n", id, tasks[id].name,
-                        id == current ? "running" : names[tasks[id].state]);
+        if (count < max) {
+            out[count].id     = id;
+            out[count].status = (int)status[tasks[id].state];
+            strcpy(out[count].name, tasks[id].name);
+        }
+        count++;
     }
+    return count;
 }
 
 /* --------------------------------------------------------------------------
@@ -278,10 +295,6 @@ void task_tick(uint32_t now) {
             tasks[i].state = READY;
         }
     }
-}
-
-void task_interrupt_key(void) {
-    if (foreground) task_kill(foreground);
 }
 
 /* Called at the end of every interrupt. Only programs are switched away from

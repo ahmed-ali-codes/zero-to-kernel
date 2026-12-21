@@ -110,6 +110,7 @@ ASM_SRCS := \
 
 C_SRCS := \
     kernel/kernel.c     \
+    kernel/terminal.c   \
     kernel/screen.c     \
     kernel/pmm.c        \
     kernel/memory.c     \
@@ -121,8 +122,6 @@ C_SRCS := \
     kernel/power.c      \
     kernel/keyboard.c   \
     kernel/mouse.c      \
-    kernel/editor.c     \
-    kernel/shell.c      \
     kernel/ata.c        \
     kernel/fat.c        \
     kernel/ramfs.c      \
@@ -147,7 +146,7 @@ PROGRAMS := $(filter-out lib,$(patsubst user/%.c,%,$(wildcard user/*.c)))
 ASM_OBJS := $(patsubst %.asm,  $(BUILD_DIR)/%.o, $(ASM_SRCS))
 C_OBJS   := $(patsubst %.c,    $(BUILD_DIR)/%.o, $(C_SRCS))
 LIB_OBJS := $(patsubst %.c,    $(BUILD_DIR)/%.o, $(LIB_SRCS))
-ALL_OBJS := $(ASM_OBJS) $(C_OBJS) $(LIB_OBJS)
+ALL_OBJS := $(ASM_OBJS) $(C_OBJS) $(LIB_OBJS) $(BUILD_DIR)/builtin.o
 
 USER_LIB  := $(BUILD_DIR)/user/crt0.o $(BUILD_DIR)/user/lib.o $(LIB_OBJS)
 USER_BINS := $(PROGRAMS:%=$(BUILD_DIR)/bin/%)
@@ -210,6 +209,22 @@ $(BUILD_DIR)/bin/%: $(BUILD_DIR)/user/%.o $(USER_LIB) user/user.ld
 	@mkdir -p $(dir $@)
 	@echo "  [LD]   $@"
 	@$(LD) -T user/user.ld -melf_i386 -s --gc-sections -o $@ $(USER_LIB) $<
+
+# The table of programs that are part of the kernel file (kernel/program.c)
+$(BUILD_DIR)/builtin.asm: $(USER_BINS) Makefile
+	@{ echo 'global builtin_programs'; \
+	   echo 'section .rodata'; \
+	   echo 'align 4'; \
+	   echo 'builtin_programs:'; \
+	   $(foreach p,$(PROGRAMS),echo 'dd name_$(p), data_$(p), end_$(p) - data_$(p)';) \
+	   echo 'dd 0, 0, 0'; \
+	   $(foreach p,$(PROGRAMS),echo 'name_$(p): db "$(p)", 0'; echo 'align 4'; \
+	       echo 'data_$(p): incbin "$(BUILD_DIR)/bin/$(p)"'; echo 'end_$(p):';) \
+	   echo 'section .note.GNU-stack noalloc noexec nowrite progbits'; } > $@
+
+$(BUILD_DIR)/builtin.o: $(BUILD_DIR)/builtin.asm
+	@echo "  [NASM] $<"
+	@$(NASM) $(NASMFLAGS) $< -o $@
 
 .SECONDARY: $(USER_LIB) $(PROGRAMS:%=$(BUILD_DIR)/user/%.o)
 

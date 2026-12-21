@@ -202,13 +202,14 @@ def test_paths(vm):
 
 def test_programs(vm):
     boot(vm)
-    expect(vm.run("hello big world"), "Hello big world from program 1!")
-    expect(vm.run("run hello"), "Hello from program 1!")
+    expect(vm.run("hello big world"), "Hello big world from program 2!")
+    expect(vm.run("run hello"), "Hello from program 2!")
     expect(vm.run("nothing"), "Unknown command")
     expect(vm.run("run /Big_Text_From_Linux.txt"), "not a program")
 
 
 def test_program_files(vm):
+    vm.run("laf")               # the shell keeps the memory it needs for this
     before = vm.run("memo")
     expect(vm.run("bigfile data.bin 3000"), "Wrote and checked 3000 KB.")
     expect(vm.run("laf"), "(3072000 bytes)")
@@ -242,9 +243,9 @@ def test_crashing_programs(vm):
 
 
 def test_multitasking(vm):
-    expect(vm.run("spin &"), "[1] spin started")
+    expect(vm.run("spin &"), "[2] spin started")
     vm.wait_for("Spinning.*\n")
-    expect(vm.run("counter 4 &"), "[2] counter started")
+    expect(vm.run("counter 4 &"), "[3] counter started")
     # The shell answers while both run, and the counter gets its turns. Its
     # output can end up in the middle of what is typed.
     vm.type("calc 20 + 22\n")
@@ -252,15 +253,27 @@ def test_multitasking(vm):
     vm.wait_for("counter 4\n")
     time.sleep(1)
     text = vm.run("tasks")
-    expect(text, "[1] spin")
-    expect(text, "[2] counter finished.")
+    expect(text, "[2] spin")
+    expect(text, "[3] counter finished.")
     vm.type("spin\n")
     vm.wait_for("Spinning.*\n")
     vm.key("ctrl-c")
     expect(vm.wait_for(re.escape(PROMPT)), "spin stopped.")
-    expect(vm.run("kill 1"), "[1] spin stopped.")
+    expect(vm.run("kill 2"), "[2] spin stopped.")
     text = vm.run("tasks")
-    assert "spin" not in text and "[0] shell" in text, text
+    assert "spin" not in text and "[1] shell" in text, text
+
+
+def test_shell_restart(vm):
+    """The shell is only a program: without it, the rest goes on."""
+    vm.type("kill 1\n")
+    vm.wait_for("Starting a new shell.")
+    vm.wait_for(re.escape(PROMPT))
+    expect(vm.run("calc 1 + 1"), "Result: 2")
+    vm.type("exit\n")
+    vm.wait_for("Starting a new shell.")
+    vm.wait_for(re.escape(PROMPT))
+    expect(vm.run("crash null"), "crash crashed: ")
 
 
 def test_editor_holds_output(vm):
@@ -304,7 +317,7 @@ REBOOT_TESTS = [test_after_reboot, test_power_off]
 RAM_TESTS = [test_all_ram, test_big_file, test_power_off, test_big_file_on_linux]
 PROGRAM_TESTS = [test_programs, test_program_files, test_keyboard_program,
                  test_power_off]
-TASK_TESTS = [test_crashing_programs, test_multitasking,
+TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
               test_editor_holds_output, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
                  test_long_input, test_directories, test_date, test_power_off]

@@ -1,48 +1,145 @@
 /* user/lib.c — Functions for MiniOS programs, linked into each of them */
 
 #include "lib.h"
-#include "../include/syscall.h"
+#include "../include/format.h"
 
-static int call(int number, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+/* --------------------------------------------------------------------------
+ * System calls (described in include/syscall.h)
+ * -------------------------------------------------------------------------- */
+static int call4(int number, uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
     int result;
     __asm__ volatile ("int $0x80" : "=a"(result)
                       : "a"(number), "b"(a), "c"(b), "d"(c), "S"(d) : "memory");
     return result;
 }
 
+#define CALL(number, a, b, c, d) \
+    call4(number, (uint32_t)(a), (uint32_t)(b), (uint32_t)(c), (uint32_t)(d))
+
 void exit(int code) {
-    call(SYS_EXIT, (uint32_t)code, 0, 0, 0);
+    CALL(SYS_EXIT, code, 0, 0, 0);
     for (;;) { }
 }
 
-int      write(const char *text, size_t n) { return call(SYS_WRITE, (uint32_t)text, n, 0, 0); }
-int      read_key(void)                    { return call(SYS_READ_KEY, 0, 0, 0, 0); }
-void     sleep_ms(uint32_t ms)             { call(SYS_SLEEP, ms, 0, 0, 0); }
-uint32_t uptime_ms(void)                   { return (uint32_t)call(SYS_UPTIME, 0, 0, 0, 0); }
-int      my_id(void)                       { return call(SYS_ID, 0, 0, 0, 0); }
-int      file_size(const char *path)       { return call(SYS_FILE_SIZE, (uint32_t)path, 0, 0, 0); }
-void    *more_memory(size_t bytes)         { return (void *)call(SYS_GROW, bytes, 0, 0, 0); }
+void     sleep_ms(uint32_t ms)              { CALL(SYS_SLEEP, ms, 0, 0, 0); }
+uint32_t uptime_ms(void)                    { return (uint32_t)CALL(SYS_UPTIME, 0, 0, 0, 0); }
+int      my_id(void)                        { return CALL(SYS_ID, 0, 0, 0, 0); }
+void    *more_memory(size_t bytes)          { return (void *)CALL(SYS_GROW, bytes, 0, 0, 0); }
+
+int      write(const char *text, size_t n)  { return CALL(SYS_WRITE, text, n, 0, 0); }
+int      read_key(void)                     { return CALL(SYS_READ_KEY, 0, 0, 0, 0); }
+void     clear_screen(void)                 { CALL(SYS_CLEAR, 0, 0, 0, 0); }
+void     set_color(vga_color_t t, vga_color_t b) { CALL(SYS_COLOR, t, b, 0, 0); }
+void     move_cursor(int row, int col)      { CALL(SYS_CURSOR, row, col, 0, 0); }
+void     hold_output(int on)                { CALL(SYS_HOLD, on, 0, 0, 0); }
+
+int      file_size(const char *path)        { return CALL(SYS_FILE_SIZE, path, 0, 0, 0); }
+int      file_info(const char *path, file_info_t *i) { return CALL(SYS_FILE_INFO, path, i, 0, 0); }
+int      create_file(const char *path)      { return CALL(SYS_CREATE, path, 0, 0, 0); }
+int      make_directory(const char *path)   { return CALL(SYS_CREATE, path, 1, 0, 0); }
+int      delete_file(const char *path)      { return CALL(SYS_DELETE, path, 0, 0, 0); }
+int      go_to_directory(const char *path)  { return CALL(SYS_GO_TO, path, 0, 0, 0); }
+
+int      start_program(const char *path, const char *line) { return CALL(SYS_START, path, line, 0, 0); }
+int      wait_for(int id, task_result_t *result)  { return CALL(SYS_WAIT, id, result, 0, 0); }
+int      collect(task_result_t *result)     { return CALL(SYS_COLLECT, result, 0, 0, 0); }
+int      kill(int id)                       { return CALL(SYS_KILL, id, 0, 0, 0); }
+int      list_tasks(task_info_t *tasks, int max)  { return CALL(SYS_TASKS, tasks, max, 0, 0); }
+
+int      get_time(rtc_time_t *time)         { return CALL(SYS_TIME, time, 0, 0, 0); }
+int      get_system(system_info_t *info)    { return CALL(SYS_SYSTEM, info, 0, 0, 0); }
+void     power_off(void)                    { CALL(SYS_POWER, POWER_OFF, 0, 0, 0); }
+void     restart(void)                      { CALL(SYS_POWER, POWER_RESTART, 0, 0, 0); }
 
 int read_file(const char *path, uint32_t offset, void *buffer, size_t size) {
-    return call(SYS_READ_FILE, (uint32_t)path, offset, (uint32_t)buffer, size);
+    return CALL(SYS_READ_FILE, path, offset, buffer, size);
 }
 
 int write_file(const char *path, const void *data, size_t size) {
-    return call(SYS_WRITE_FILE, (uint32_t)path, (uint32_t)data, size, 0);
+    return CALL(SYS_WRITE_FILE, path, data, size, 0);
 }
 
-void print(const char *text) { write(text, strlen(text)); }
+void put_at(int row, int col, const char *text, size_t length) {
+    CALL(SYS_PUT_AT, row, col, text, length);
+}
 
-void print_number(int number) {
-    char     digits[12];
-    int      at = sizeof(digits);
-    uint32_t left = number < 0 ? 0u - (uint32_t)number : (uint32_t)number;
-    do {
-        digits[--at] = (char)('0' + left % 10);
-        left /= 10;
-    } while (left);
-    if (number < 0) digits[--at] = '-';
-    write(digits + at, sizeof(digits) - (size_t)at);
+void get_cursor(int *row, int *col) {
+    int at = CALL(SYS_CURSOR, -1, -1, 0, 0);
+    *row = at / 256;
+    *col = at % 256;
+}
+
+/* --------------------------------------------------------------------------
+ * Printing and reading text
+ * -------------------------------------------------------------------------- */
+void print(const char *text) { write(text, strlen(text)); }
+void print_char(char c)      { write(&c, 1); }
+void print_number(int n)     { printf("%d", n); }
+
+/* Collects characters, because every write() is a system call */
+typedef struct {
+    char   text[128];
+    size_t length;
+} buffer_t;
+
+static void put_in_buffer(char c, void *ctx) {
+    buffer_t *b = ctx;
+    if (b->length == sizeof(b->text)) {
+        write(b->text, b->length);
+        b->length = 0;
+    }
+    b->text[b->length++] = c;
+}
+
+void printf(const char *format, ...) {
+    buffer_t b;
+    va_list  args;
+    b.length = 0;
+    va_start(args, format);
+    format_text(put_in_buffer, &b, format, args);
+    va_end(args);
+    write(b.text, b.length);
+}
+
+const char *error_text(int error) {
+    switch (error) {
+        case ERR_NOT_FOUND:     return "not found";
+        case ERR_NOT_EMPTY:     return "not empty";
+        case ERR_NO_SPACE:      return "no space left";
+        case ERR_IO:            return "disk error";
+        case ERR_BAD_NAME:      return "name has a character the disk does not allow";
+        case ERR_EXISTS:        return "already exists";
+        case ERR_NO_DIRECTORY:  return "no such directory";
+        case ERR_IS_DIRECTORY:  return "is a directory";
+        case ERR_PATH_TOO_LONG: return "path too long";
+        case ERR_NO_MEMORY:     return "out of memory";
+        case ERR_NOT_PROGRAM:   return "not a program";
+        case ERR_OTHER_SYSTEM:  return "built for another system";
+        case ERR_DAMAGED:       return "damaged file";
+        case ERR_TOO_MANY:      return "too many are open";
+        default:                return "not possible";
+    }
+}
+
+int read_line(char *buffer, size_t size) {
+    size_t length = 0;
+    while (length < size - 1) {
+        int key = read_key();
+        if (key < 0) return key;
+        if (key == KEY_ENTER) {
+            print_char('\n');
+            break;
+        }
+        if (key == KEY_BACKSPACE && length > 0) {
+            length--;
+            print_char('\b');
+        }
+        if (key < 32 || key > 126) continue;
+        buffer[length++] = (char)key;
+        print_char((char)key);
+    }
+    buffer[length] = '\0';
+    return (int)length;
 }
 
 int to_number(const char *text) {
@@ -51,4 +148,118 @@ int to_number(const char *text) {
         number = number * 10 + (*text++ - '0');
     }
     return number;
+}
+
+/* --------------------------------------------------------------------------
+ * Memory: a list of blocks, ordered by address. free() merges neighbours;
+ * memory is never given back to the kernel before the program ends.
+ * -------------------------------------------------------------------------- */
+typedef struct block {
+    struct block *next;
+    size_t        size;             /* without this header */
+    int           used;
+    int           unused;           /* keeps the header at 16 bytes */
+} block_t;
+
+#define MINIMUM_GROWTH  (32 * 1024)
+
+static block_t *blocks = NULL;
+
+static block_t *take(size_t size) {
+    for (block_t *b = blocks; b; b = b->next) {
+        if (b->used || b->size < size) continue;
+        if (b->size >= size + 2 * sizeof(block_t)) {        /* split off the rest */
+            block_t *rest = (block_t *)((char *)(b + 1) + size);
+            rest->next = b->next;
+            rest->size = b->size - size - sizeof(block_t);
+            rest->used = 0;
+            b->next = rest;
+            b->size = size;
+        }
+        b->used = 1;
+        return b;
+    }
+    return NULL;
+}
+
+void *malloc(size_t bytes) {
+    if (bytes == 0 || bytes > 0x40000000u) return NULL;
+    size_t   size = (bytes + 15) & ~(size_t)15;
+    block_t *b = take(size);
+    if (!b) {
+        size_t growth = size + sizeof(block_t);
+        if (growth < MINIMUM_GROWTH) growth = MINIMUM_GROWTH;
+        block_t *fresh = more_memory(growth);
+        if (!fresh) return NULL;
+        fresh->next = NULL;
+        fresh->size = growth - sizeof(block_t);
+        fresh->used = 1;
+        block_t **end = &blocks;
+        while (*end) end = &(*end)->next;
+        *end = fresh;
+        free(fresh + 1);                 /* joins it with free space before it */
+        b = take(size);
+    }
+    return b ? b + 1 : NULL;
+}
+
+void free(void *memory) {
+    if (!memory) return;
+    ((block_t *)memory - 1)->used = 0;
+    for (block_t *b = blocks; b; ) {
+        block_t *next = b->next;
+        if (next && !b->used && !next->used && (char *)(b + 1) + b->size == (char *)next) {
+            b->size += sizeof(block_t) + next->size;
+            b->next  = next->next;
+        } else {
+            b = next;
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Files
+ * -------------------------------------------------------------------------- */
+int is_directory(const char *path) {
+    file_info_t info;
+    return file_info(path, &info) == 0 && info.is_dir;
+}
+
+int load_file(const char *path, char **text) {
+    int size = file_size(path);
+    if (size < 0) return size;
+    *text = malloc((size_t)size + 1);
+    if (!*text) return ERR_NO_MEMORY;
+    int n = read_file(path, 0, *text, (size_t)size);
+    if (n < 0) {
+        free(*text);
+        return n;
+    }
+    (*text)[n] = '\0';
+    return n;
+}
+
+int read_directory(const char *path, file_info_t **entries) {
+    /* Other programs can add files between the two calls */
+    for (int room = 32; ; room *= 2) {
+        file_info_t *list = malloc((size_t)room * sizeof(file_info_t));
+        if (!list) return ERR_NO_MEMORY;
+        int count = CALL(SYS_LIST_DIR, path, list, room, 0);
+        if (count > room) {
+            free(list);
+            continue;
+        }
+        if (count < 0) {
+            free(list);
+            return count;
+        }
+        for (int i = 1; i < count; i++) {
+            file_info_t moving = list[i];
+            int k = i;
+            for (; k > 0 && strcmp(list[k - 1].name, moving.name) > 0; k--) list[k] = list[k - 1];
+            list[k] = moving;
+        }
+        *entries = list;
+        return count;
+    }
 }

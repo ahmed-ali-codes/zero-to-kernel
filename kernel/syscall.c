@@ -9,35 +9,59 @@
 #include "../include/syscall.h"
 #include "../include/filesystem.h"
 #include "../include/idt.h"
-#include "../include/keyboard.h"
+#include "../include/memory.h"
 #include "../include/paging.h"
 #include "../include/pmm.h"
-#include "../include/screen.h"
+#include "../include/power.h"
+#include "../include/program.h"
+#include "../include/rtc.h"
 #include "../include/task.h"
+#include "../include/terminal.h"
 #include "../include/timer.h"
 
-#define FAILED         (-1)
 #define WRITE_CHUNK    256          /* let other tasks run in between */
 #define MAX_FILE_SIZE  0x7FFFFFFFu
+#define MAX_ENTRIES    100000u      /* keeps size calculations from overflowing */
 #define RESERVED_KB    1024         /* RAM that programs cannot use up */
 #define STACK_GAP      0x100000u    /* keep the heap away from the stack */
+#define LINE_MAX       256
 
-/* Read a path from the program and make it absolute */
-static int get_path(uint32_t addr, char *out) {
-    char path[PATH_MAX];
-    for (int i = 0; i < PATH_MAX; i++, addr++) {
-        if (!paging_allowed(task_space(), addr, 1, 0)) return -1;
-        path[i] = *(const char *)addr;
-        if (path[i] == '\0') return path_resolve(task_cwd(), path, out);
-    }
-    return -1;                      /* too long */
+/* --------------------------------------------------------------------------
+ * Checking what the program passed in
+ * -------------------------------------------------------------------------- */
+static int readable(uint32_t addr, uint32_t size) {
+    return paging_allowed(task_space(), addr, size, 0);
 }
 
+static int writable(uint32_t addr, uint32_t size) {
+    return paging_allowed(task_space(), addr, size, 1);
+}
+
+static int get_text(uint32_t addr, char *out, int size) {
+    for (int i = 0; i < size; i++, addr++) {
+        if (!readable(addr, 1)) return ERR_FAILED;
+        out[i] = *(const char *)addr;
+        if (out[i] == '\0') return 0;
+    }
+    return ERR_PATH_TOO_LONG;
+}
+
+/* Read a path and make it absolute */
+static int get_path(uint32_t addr, char *out) {
+    char path[LINE_MAX];
+    int result = get_text(addr, path, sizeof(path));
+    if (result < 0) return result;
+    return path_resolve(task_cwd(), path, out) < 0 ? ERR_PATH_TOO_LONG : 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Terminal
+ * -------------------------------------------------------------------------- */
 static int sys_write(uint32_t text, uint32_t len) {
-    if (!paging_allowed(task_space(), text, len, 0)) return FAILED;
+    if (!readable(text, len)) return ERR_FAILED;
     for (uint32_t done = 0; done < len && !task_is_killed(); ) {
         uint32_t n = len - done < WRITE_CHUNK ? len - done : WRITE_CHUNK;
-        task_wait_for_output();
+        terminal_wait_for_turn();
         terminal_write((const char *)text + done, n);
         done += n;
         if (done < len) task_yield();
@@ -45,21 +69,76 @@ static int sys_write(uint32_t text, uint32_t len) {
     return (int)len;
 }
 
-static int sys_read_file(uint32_t path_addr, uint32_t offset, uint32_t buf, uint32_t size) {
-    char path[PATH_MAX];
-    if (get_path(path_addr, path) < 0 || size > MAX_FILE_SIZE) return FAILED;
-    if (!paging_allowed(task_space(), buf, size, 1)) return FAILED;
+static int sys_put_at(int row, int col, uint32_t text, uint32_t len) {
+    if (!readable(text, len)) return ERR_FAILED;
+    terminal_put_at(row, col, (const char *)text, len);
+    return 0;
+}
+
+static int sys_cursor(int row, int col) {
+    if (row >= 0 || col >= 0) terminal_setcursor(row, col);
+    return terminal_row() * 256 + terminal_col();
+}
+
+/* --------------------------------------------------------------------------
+ * Files. `path` is already absolute.
+ * -------------------------------------------------------------------------- */
+static int sys_read_file(const char *path, uint32_t offset, uint32_t buf, uint32_t size) {
+    if (size > MAX_FILE_SIZE || !writable(buf, size)) return ERR_FAILED;
     return fs_read(path, offset, (void *)buf, size);
 }
 
-static int sys_write_file(uint32_t path_addr, uint32_t data, uint32_t size) {
-    char path[PATH_MAX];
-    if (get_path(path_addr, path) < 0 || size > MAX_FILE_SIZE) return FAILED;
-    if (!paging_allowed(task_space(), data, size, 0)) return FAILED;
-    if (fs_size(path) < 0 && fs_create(path) < 0) return FAILED;
-    return fs_write(path, (const char *)data, size);
+static int sys_write_file(const char *path, uint32_t data, uint32_t size) {
+    if (size > MAX_FILE_SIZE || !readable(data, size)) return ERR_FAILED;
+    int existed = fs_size(path) != ERR_NOT_FOUND;
+    int result  = existed ? 0 : fs_create(path, 0);
+    if (result == 0) result = fs_write(path, (const void *)data, size);
+    if (result < 0 && !existed) fs_delete(path);     /* no empty file instead */
+    return result;
 }
 
+static int sys_file_info(const char *path, uint32_t info) {
+    if (!writable(info, sizeof(file_info_t))) return ERR_FAILED;
+    return fs_info(path, (file_info_t *)info);
+}
+
+static int sys_list_dir(const char *path, uint32_t entries, uint32_t max) {
+    if (max > MAX_ENTRIES || !writable(entries, max * sizeof(file_info_t))) return ERR_FAILED;
+    return fs_list(path, (file_info_t *)entries, (int)max);
+}
+
+static int sys_go_to(const char *path) {
+    if (!fs_is_dir(path)) return ERR_NO_DIRECTORY;
+    task_set_cwd(path);
+    return 0;
+}
+
+static int file_call(const registers_t *r) {
+    char path[PATH_MAX];
+    int result = get_path(r->ebx, path);
+    if (result < 0) return result;
+
+    switch (r->eax) {
+        case SYS_FILE_SIZE:  return fs_size(path);
+        case SYS_READ_FILE:  return sys_read_file(path, r->ecx, r->edx, r->esi);
+        case SYS_WRITE_FILE: return sys_write_file(path, r->ecx, r->edx);
+        case SYS_FILE_INFO:  return sys_file_info(path, r->ecx);
+        case SYS_LIST_DIR:   return sys_list_dir(path, r->ecx, r->edx);
+        case SYS_CREATE:     return fs_create(path, r->ecx != 0);
+        case SYS_DELETE:     return fs_delete(path);
+        case SYS_GO_TO:      return sys_go_to(path);
+        case SYS_START: {
+            char line[LINE_MAX];
+            if (get_text(r->ecx, line, sizeof(line)) < 0) return ERR_FAILED;
+            return program_start(path, line, task_cwd(), task_terminal());
+        }
+    }
+    return ERR_FAILED;
+}
+
+/* --------------------------------------------------------------------------
+ * Memory, tasks and the machine
+ * -------------------------------------------------------------------------- */
 static uint32_t sys_grow(uint32_t bytes) {
     uint32_t *end   = task_heap_end();
     uint32_t  start = *end;
@@ -76,47 +155,84 @@ static uint32_t sys_grow(uint32_t bytes) {
     return start;
 }
 
-static void syscall_handler(registers_t *regs) {
-    char path[PATH_MAX];
-    int  result = FAILED;
+static int sys_kill(int id) {
+    if (task_kill(id) < 0) return ERR_NOT_FOUND;
+    task_yield();                   /* let it end now */
+    return 0;
+}
 
+static int sys_tasks(uint32_t out, uint32_t max) {
+    if (max > MAX_ENTRIES || !writable(out, max * sizeof(task_info_t))) return ERR_FAILED;
+    return task_list((task_info_t *)out, (int)max);
+}
+
+static int sys_system(uint32_t out) {
+    if (!writable(out, sizeof(system_info_t))) return ERR_FAILED;
+    system_info_t *info = (system_info_t *)out;
+    memset(info, 0, sizeof(*info));
+    info->ram_kb      = pmm_ram_kb();
+    info->ram_free_kb = pmm_free_kb();
+    info->heap_bytes  = memory_used();
+    strncpy(info->storage, fs_storage(&info->disk_kb, &info->disk_free_kb),
+            sizeof(info->storage) - 1);
+    return 0;
+}
+
+static int system_call(const registers_t *r) {
+    switch (r->eax) {
+        case SYS_EXIT:
+            task_exit((int)r->ebx);
+        case SYS_SLEEP:
+            task_sleep(r->ebx);
+            return 0;
+        case SYS_UPTIME:   return (int)(timer_get_ticks() * (1000 / TIMER_HZ));
+        case SYS_ID:       return task_id();
+        case SYS_GROW:     return (int)sys_grow(r->ebx);
+
+        case SYS_WRITE:    return sys_write(r->ebx, r->ecx);
+        case SYS_READ_KEY: return terminal_read_key();
+        case SYS_CLEAR:
+            terminal_wait_for_turn();
+            terminal_clear();
+            return 0;
+        case SYS_COLOR:
+            terminal_setcolor(r->ebx & 15, r->ecx & 15);
+            return 0;
+        case SYS_CURSOR:   return sys_cursor((int)r->ebx, (int)r->ecx);
+        case SYS_PUT_AT:   return sys_put_at((int)r->ebx, (int)r->ecx, r->edx, r->esi);
+        case SYS_HOLD:
+            terminal_hold(r->ebx != 0);
+            return 0;
+
+        case SYS_FILE_SIZE: case SYS_READ_FILE: case SYS_WRITE_FILE:
+        case SYS_FILE_INFO: case SYS_LIST_DIR:  case SYS_CREATE:
+        case SYS_DELETE:    case SYS_GO_TO:     case SYS_START:
+            return file_call(r);
+
+        case SYS_WAIT:
+            if (!writable(r->ecx, sizeof(task_result_t))) return ERR_FAILED;
+            return task_wait_for((int)r->ebx, (task_result_t *)r->ecx);
+        case SYS_COLLECT:
+            if (!writable(r->ebx, sizeof(task_result_t))) return ERR_FAILED;
+            return task_collect((task_result_t *)r->ebx);
+        case SYS_KILL:     return sys_kill((int)r->ebx);
+        case SYS_TASKS:    return sys_tasks(r->ebx, r->ecx);
+
+        case SYS_TIME:
+            if (!writable(r->ebx, sizeof(rtc_time_t))) return ERR_FAILED;
+            return rtc_read((rtc_time_t *)r->ebx);
+        case SYS_SYSTEM:   return sys_system(r->ebx);
+        case SYS_POWER:
+            if (r->ebx == POWER_RESTART) power_restart();
+            power_off();
+    }
+    return ERR_FAILED;
+}
+
+static void syscall_handler(registers_t *regs) {
     /* Disk access can take a while; keep the clock running */
     __asm__ volatile ("sti");
-
-    switch (regs->eax) {
-        case SYS_EXIT:
-            task_exit((int)regs->ebx);
-        case SYS_WRITE:
-            result = sys_write(regs->ebx, regs->ecx);
-            break;
-        case SYS_READ_KEY:
-            result = task_is_foreground() ? (uint8_t)keyboard_getchar() : FAILED;
-            break;
-        case SYS_SLEEP:
-            task_sleep(regs->ebx);
-            result = 0;
-            break;
-        case SYS_UPTIME:
-            result = (int)(timer_get_ticks() * (1000 / TIMER_HZ));
-            break;
-        case SYS_ID:
-            result = task_id();
-            break;
-        case SYS_FILE_SIZE:
-            if (get_path(regs->ebx, path) == 0) result = fs_size(path);
-            break;
-        case SYS_READ_FILE:
-            result = sys_read_file(regs->ebx, regs->ecx, regs->edx, regs->esi);
-            break;
-        case SYS_WRITE_FILE:
-            result = sys_write_file(regs->ebx, regs->ecx, regs->edx);
-            break;
-        case SYS_GROW:
-            result = (int)sys_grow(regs->ebx);
-            break;
-        default:
-            break;
-    }
+    int result = system_call(regs);
     __asm__ volatile ("cli");
     regs->eax = (uint32_t)result;
 }

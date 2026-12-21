@@ -1,11 +1,12 @@
 /* ============================================================================
  * include/filesystem.h — Filesystem Interface
  *
- * Purpose : File and directory operations used by the shell, the editor and
- *           user programs. Files live on the FAT16 disk if one is attached,
- *           otherwise in RAM (and are then lost at power off).
+ * Purpose : File and directory operations. Files live on the FAT16 disk if
+ *           one is attached, otherwise in RAM (and are then lost at power
+ *           off).
  *
- * All paths are absolute and already cleaned up by path_resolve().
+ * All paths are absolute and already cleaned up by path_resolve(). Functions
+ * return a negative ERR_ code from syscall.h if they fail.
  * ============================================================================ */
 
 #ifndef FILESYSTEM_H
@@ -14,29 +15,18 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "path.h"
+#include "syscall.h"
+
+#define FS_OK  0
 
 /* --------------------------------------------------------------------------
  * Storage backends (ramfs.c and fat.c)
  * -------------------------------------------------------------------------- */
-typedef struct {
-    char name[PATH_MAX];   /* without the directory part */
-    int  size;
-    int  is_dir;
-} fs_info_t;
-
-/* Result codes of the backends */
-#define FS_OK          0
-#define FS_NOT_FOUND  -1
-#define FS_NOT_EMPTY  -2
-#define FS_NO_SPACE   -3
-#define FS_IO_ERROR   -4
-#define FS_BAD_NAME   -5
-
-typedef void (*fs_visit_t)(const fs_info_t *info, void *ctx);
+typedef void (*fs_visit_t)(const file_info_t *info, void *ctx);
 
 typedef struct {
     const char *name;
-    int  (*stat)(const char *path, fs_info_t *info);
+    int  (*stat)(const char *path, file_info_t *info);
     /* The caller has checked that the parent exists and the name is free */
     int  (*create)(const char *path, int is_dir);
     /* Returns the number of bytes read, or an error code */
@@ -63,47 +53,37 @@ int fat_mount(void);
  * Returns a short description for the boot screen. */
 const char *fs_init(void);
 
-/* Create a new empty file. Returns 0 on success, -1 on error. */
-int fs_create(const char *name);
+/* Are files kept on a disk (1) or in RAM (0)? */
+int fs_on_disk(void);
 
-/* Create a new directory. Returns 0 on success, -1 on error. */
-int fs_create_dir(const char *name);
+int fs_info(const char *path, file_info_t *info);
+int fs_is_dir(const char *path);
 
-/* Check if a given path is a directory. Returns 1 if true, 0 if false. */
-int fs_is_dir(const char *name);
+/* Size in bytes; an error if `path` is not a file */
+int fs_size(const char *path);
 
-/* Size of a file in bytes, or -1 if there is no such file. */
-int fs_size(const char *name);
+/* Create an empty file or directory. Returns 0 or an error. */
+int fs_create(const char *path, int is_dir);
 
-/* Write data to a file, replacing its contents.
- * Returns number of bytes written, or -1 on error. */
-int fs_write(const char *name, const char *data, size_t len);
+/* Replace the contents of a file. Returns `len` or an error. */
+int fs_write(const char *path, const void *data, size_t len);
 
-/* Read up to `len` bytes starting at `offset`.
- * Returns number of bytes read, or -1 on error. */
-int fs_read(const char *name, uint32_t offset, void *buf, size_t len);
+/* Read up to `len` bytes starting at `offset`. Returns the number of bytes
+ * read or an error. */
+int fs_read(const char *path, uint32_t offset, void *buf, size_t len);
 
-/* Read a whole file into new memory and add a final '\0'. Release it with
- * kfree(). Returns NULL if the file is missing or does not fit in memory. */
-char *fs_load(const char *name, int *size);
+/* Read a whole file into new memory; release it with kfree(). Returns the
+ * size or an error. */
+int fs_load(const char *path, void **data);
 
-/* List all files directly under the specified directory to the terminal */
-void fs_list_dir(const char *dir);
+/* Delete a file or empty directory. Returns 0 or an error. */
+int fs_delete(const char *path);
 
-/* List only note files (starting with note_) in the specified directory */
-void fs_list_notes(const char *dir);
+/* Store up to `max` entries of a directory, in no particular order. Returns
+ * how many there are, which may be more, or an error. */
+int fs_list(const char *dir, file_info_t *entries, int max);
 
-/* Get the total number of files and directories currently stored */
-int fs_get_total_files(void);
-
-/* Delete a file or empty directory. Returns 0 on success, -1 if not found,
- * -2 if it is a directory that still has entries. */
-int fs_delete(const char *name);
-
-/* Print a hierarchical directory tree starting from the given directory */
-void fs_print_tree(const char *dir);
-
-/* Print where files are stored and how much space is left */
-void fs_print_usage(void);
+/* What the files are stored on, and how much room there is */
+const char *fs_storage(uint32_t *total_kb, uint32_t *free_kb);
 
 #endif /* FILESYSTEM_H */

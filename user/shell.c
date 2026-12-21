@@ -1,20 +1,12 @@
 /* ============================================================================
- * kernel/shell.c — MiniOS Interactive Command Shell
- * ============================================================================
- */
+ * user/shell.c — MiniOS Interactive Command Shell
+ *
+ * Purpose : Reads commands, carries out the built-in ones and starts programs
+ *           for all others. The shell is a normal program: if it crashes, the
+ *           kernel starts a new one.
+ * ============================================================================ */
 
-#include "../include/shell.h"
-#include "../include/editor.h"
-#include "../include/filesystem.h"
-#include "../include/keyboard.h"
-#include "../include/memory.h"
-#include "../include/screen.h"
-#include "../include/timer.h"
-#include "../include/rtc.h"
-#include "../include/power.h"
-#include "../include/pmm.h"
-#include "../include/program.h"
-#include "../include/task.h"
+#include "lib.h"
 
 #define INPUT_MAX 256
 
@@ -49,7 +41,7 @@ static char current_dir[PATH_MAX] = "/root";
  * Returns 0 on success; prints an error and returns -1 if it does not fit. */
 static int resolve_path(const char *arg, char *out_path) {
   if (path_resolve(current_dir, arg, out_path) == 0) return 0;
-  terminal_printf("\nError: path too long (max %d chars).\n", PATH_MAX - 1);
+  printf("\nError: path too long (max %d chars).\n", PATH_MAX - 1);
   return -1;
 }
 
@@ -71,17 +63,31 @@ static int split_two(const char *arg, char *first, char *second) {
   return *second ? 0 : -1;
 }
 
-/* Load a whole text file; release it with kfree(). Prints an error and
+/* Print why something failed */
+static void print_error(const char *path, int error) {
+  printf("Error: '%s': %s.\n", path, error_text(error));
+}
+
+/* Load a whole text file; release it with free(). Prints an error and
  * returns NULL if that is not possible. */
 static char *load_text(const char *path, int *size) {
-  int n = fs_size(path);
+  char *text;
+  int n = load_file(path, &text);
   if (n < 0) {
-    terminal_printf("Error: file '%s' not found.\n", path);
+    print_error(path, n);
     return NULL;
   }
-  char *text = fs_load(path, size);
-  if (!text) terminal_printf("Error: could not read '%s' (%d bytes).\n", path, n);
+  if (size) *size = n;
   return text;
+}
+
+/* Write a file that may exist already. Returns 0 on success, or prints an
+ * error and returns -1. */
+static int save_text(const char *path, const char *text, int size) {
+  int result = write_file(path, text, size);
+  if (result >= 0) return 0;
+  print_error(path, result);
+  return -1;
 }
 
 /* Copy a file to a name that is not in use yet. Returns 0 on success; prints
@@ -90,13 +96,94 @@ static int copy_file(const char *src, const char *dst) {
   int size;
   char *data = load_text(src, &size);
   if (!data) return -1;
-  int result = fs_create(dst);
-  if (result == 0 && fs_write(dst, data, size) < 0) {
-    fs_delete(dst);
-    result = -1;
+  int result = create_file(dst);
+  if (result < 0) {
+    print_error(dst, result);
+  } else {
+    result = save_text(dst, data, size);
+    if (result < 0) delete_file(dst);
   }
-  kfree(data);
-  return result;
+  free(data);
+  return result < 0 ? -1 : 0;
+}
+
+/* --------------------------------------------------------------------------
+ * Directory listings
+ * -------------------------------------------------------------------------- */
+#define NOTE_PREFIX "note_"
+
+static void list_entry(const char *name, const file_info_t *entry) {
+  if (entry->is_dir) {
+    set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
+    printf("  %-24s  <DIR>\n", name);
+    set_color(shell_text_color, COLOR_BLACK);
+  } else {
+    printf("  %-24s  (%d bytes)\n", name, entry->size);
+  }
+}
+
+/* List a directory, or only the notes in it */
+static void list_directory(const char *path, int only_notes) {
+  file_info_t *entries;
+  int shown = 0, prefix = only_notes ? strlen(NOTE_PREFIX) : 0;
+  int count = read_directory(path, &entries);
+  if (count < 0) {
+    print_error(path, count);
+    return;
+  }
+  for (int i = 0; i < count; i++) {
+    if (only_notes && (entries[i].is_dir || strncmp(entries[i].name, NOTE_PREFIX, prefix) != 0))
+      continue;
+    list_entry(entries[i].name + prefix, &entries[i]);
+    shown++;
+  }
+  const char *what = only_notes ? "note" : "item";
+  if (shown == 0) printf("  (no %ss)\n", only_notes ? what : "file");
+  else printf("  %d %s(s)\n", shown, what);
+  free(entries);
+}
+
+static int count_below(const char *path) {
+  file_info_t *entries;
+  int count = read_directory(path, &entries);
+  if (count < 0) return 0;
+  int total = count;
+  for (int i = 0; i < count; i++) {
+    char below[PATH_MAX];
+    if (entries[i].is_dir && path_resolve(path, entries[i].name, below) == 0)
+      total += count_below(below);
+  }
+  free(entries);
+  return total;
+}
+
+/* `last` has one flag per level: was that ancestor the last one in its list? */
+#define MAX_DEPTH (PATH_MAX / 2)
+
+static void print_tree(const char *path, int depth, char *last) {
+  file_info_t *entries;
+  int count = read_directory(path, &entries);
+  if (count < 0) {
+    print_error(path, count);
+    return;
+  }
+  for (int i = 0; i < count; i++) {
+    for (int d = 0; d < depth; d++) printf("%c   ", last[d] ? ' ' : 179); /* │ */
+    last[depth] = (i == count - 1);
+    printf("%c%c%c ", last[depth] ? 192 : 195, 196, 196); /* └── or ├── */
+    if (!entries[i].is_dir) {
+      printf("%s\n", entries[i].name);
+      continue;
+    }
+    set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
+    printf("%s/\n", entries[i].name);
+    set_color(shell_text_color, COLOR_BLACK);
+
+    char below[PATH_MAX];
+    if (depth + 1 < MAX_DEPTH && path_resolve(path, entries[i].name, below) == 0)
+      print_tree(below, depth + 1, last);
+  }
+  free(entries);
 }
 
 static char *mini_strstr(const char *haystack, const char *needle) {
@@ -121,14 +208,15 @@ static void shell_readline(char *buf, size_t len) {
   buf[0] = '\0';
   
   while (1) {
-    char c = keyboard_getchar();
-    
-    if (c == '\n' || c == '\r') {
+    int c = read_key();
+    if (c < 0) exit(1); /* no keyboard: started in the background */
+
+    if (c == KEY_ENTER) {
       while (cursor_pos < line_len) {
-        terminal_putchar(buf[cursor_pos]);
+        print_char(buf[cursor_pos]);
         cursor_pos++;
       }
-      terminal_putchar('\n');
+      print_char('\n');
       buf[line_len] = '\0';
       break;
     } else if (c == 8 || c == 127) { /* Backspace */
@@ -140,33 +228,33 @@ static void shell_readline(char *buf, size_t len) {
         }
         buf[line_len] = '\0';
         
-        terminal_putchar(8);
-        int save_r = terminal_row();
-        int save_c = terminal_col();
+        print_char(8);
+        int save_r, save_c;
+        get_cursor(&save_r, &save_c);
         
         for (int i = cursor_pos; i < line_len; i++) {
-          terminal_putchar(buf[i]);
+          print_char(buf[i]);
         }
-        terminal_putchar(' ');
+        print_char(' ');
         
-        terminal_setcursor(save_r, save_c);
+        move_cursor(save_r, save_c);
       }
     } else if (c == KEY_LEFT_ARROW) {
       if (cursor_pos > 0) {
         cursor_pos--;
-        int r = terminal_row();
-        int c_col = terminal_col();
+        int r, c_col;
+        get_cursor(&r, &c_col);
         if (c_col > 0) c_col--;
         else if (r > 0) { r--; c_col = 79; }
-        terminal_setcursor(r, c_col);
+        move_cursor(r, c_col);
       }
     } else if (c == KEY_RIGHT_ARROW) {
       if (cursor_pos < line_len) {
-        int r = terminal_row();
-        int c_col = terminal_col();
+        int r, c_col;
+        get_cursor(&r, &c_col);
         if (c_col < 79) c_col++;
         else { r++; c_col = 0; }
-        terminal_setcursor(r, c_col);
+        move_cursor(r, c_col);
         cursor_pos++;
       }
     } else if (c == KEY_UP_ARROW) {
@@ -188,34 +276,34 @@ static void shell_readline(char *buf, size_t len) {
         line_len++;
         buf[line_len] = '\0';
         
-        int save_r = terminal_row();
-        int save_c = terminal_col();
+        int save_r, save_c;
+        get_cursor(&save_r, &save_c);
         
         for (int i = cursor_pos; i < line_len; i++) {
-          terminal_putchar(buf[i]);
+          print_char(buf[i]);
         }
         
         cursor_pos++;
         save_c++;
         if (save_c >= 80) { save_c = 0; save_r++; }
         if (save_r >= 24) { save_r = 23; } /* Simple cap for scroll */
-        terminal_setcursor(save_r, save_c);
+        move_cursor(save_r, save_c);
       }
     }
     continue;
 
   load_history:
     {
-      int r = terminal_row();
-      int c_col = terminal_col();
+      int r, c_col;
+      get_cursor(&r, &c_col);
       for (int i = 0; i < cursor_pos; i++) {
         if (c_col > 0) c_col--;
         else if (r > 0) { r--; c_col = 79; }
       }
-      terminal_setcursor(r, c_col);
+      move_cursor(r, c_col);
       
-      for (int i = 0; i < line_len; i++) terminal_putchar(' ');
-      terminal_setcursor(r, c_col);
+      for (int i = 0; i < line_len; i++) print_char(' ');
+      move_cursor(r, c_col);
       
       if (history_idx == history_count) {
         buf[0] = '\0';
@@ -226,21 +314,28 @@ static void shell_readline(char *buf, size_t len) {
         buf[len - 1] = '\0';
         line_len = strlen(buf);
         cursor_pos = line_len;
-        terminal_writestring(buf);
+        print(buf);
       }
     }
   }
 }
 
+/* Programs may leave the cursor in the middle of a line */
+static void start_of_line(void) {
+  int row, col;
+  get_cursor(&row, &col);
+  if (col != 0) print_char('\n');
+}
+
 static void print_prompt(void) {
-  if (terminal_col() != 0) terminal_putchar('\n');
-  terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
-  terminal_writestring("minios:");
-  terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
-  terminal_writestring(current_dir);
-  terminal_setcolor(COLOR_LIGHT_GREEN, COLOR_BLACK);
-  terminal_writestring("> ");
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
+  start_of_line();
+  set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
+  print("minios:");
+  set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
+  print(current_dir);
+  set_color(COLOR_LIGHT_GREEN, COLOR_BLACK);
+  print("> ");
+  set_color(shell_text_color, COLOR_BLACK);
 }
 
 /* --------------------------------------------------------------------------
@@ -269,43 +364,45 @@ static const char *const command_list[][2] = {
     {"wrt [text]      - print text", "history         - last 10 commands"},
     {"date            - date and time", "alive           - time since boot"},
     {"memo            - memory usage", "whoiam          - current user"},
-    {"splash          - welcome banner", "rst             - restart"},
-    {"bye             - power off", "kill [id]       - stop a program"},
+    {"splash          - welcome banner", "exit            - close this shell"},
+    {"bye, rst        - power off, restart", "kill [id]       - stop a program"},
 };
 
 static void cmd_cmds(void) {
-  terminal_setcolor(COLOR_YELLOW, COLOR_BLACK);
-  terminal_writestring("Available commands:\n");
-  terminal_setcolor(COLOR_LIGHT_GREY, COLOR_BLACK);
+  set_color(COLOR_YELLOW, COLOR_BLACK);
+  print("Available commands:\n");
+  set_color(COLOR_LIGHT_GREY, COLOR_BLACK);
   for (size_t i = 0; i < sizeof(command_list) / sizeof(command_list[0]); i++)
-    terminal_printf("  %-38s%s\n", command_list[i][0], command_list[i][1]);
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
+    printf("  %-38s%s\n", command_list[i][0], command_list[i][1]);
+  set_color(shell_text_color, COLOR_BLACK);
 }
 
 static void cmd_osinfo(void) {
-  terminal_writestring("\n");
-  terminal_setcolor(COLOR_CYAN, COLOR_BLACK);
-  terminal_writestring("  MiniOS v1.0\n");
-  terminal_setcolor(COLOR_LIGHT_GREY, COLOR_BLACK);
-  terminal_writestring("  Built by Ahmed Ali\n");
-  terminal_writestring("  Stack: C99 + x86 Assembly, GRUB 2, QEMU\n");
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
+  print("\n");
+  set_color(COLOR_CYAN, COLOR_BLACK);
+  print("  MiniOS v1.0\n");
+  set_color(COLOR_LIGHT_GREY, COLOR_BLACK);
+  print("  Built by Ahmed Ali\n");
+  print("  Stack: C99 + x86 Assembly, GRUB 2, QEMU\n");
+  set_color(shell_text_color, COLOR_BLACK);
 }
 
 static void cmd_wrt(const char *arg) {
-  terminal_putchar('\n');
-  terminal_writestring(arg);
-  terminal_putchar('\n');
+  print_char('\n');
+  print(arg);
+  print_char('\n');
 }
 
 static void cmd_memo(void) {
-  terminal_writestring("\n");
-  memory_print_stats();
+  system_info_t info;
+  if (get_system(&info) < 0) return;
+  printf("\nRAM total : %u KB\nRAM free  : %u KB\nHeap used : %u bytes\n",
+         info.ram_kb, info.ram_free_kb, info.heap_bytes);
 }
 
 static void cmd_new(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: new [filename]\n");
+    print("Usage: new [filename]\n");
     return;
   }
   const char *filename = strrchr(arg, '/');
@@ -316,80 +413,68 @@ static void cmd_new(const char *arg) {
   }
   const char *dot = strchr(filename, '.');
   if (!dot || dot == filename || *(dot + 1) == '\0') {
-    terminal_writestring("\nError: Filename must have an extension (e.g., filename.txt)\n");
+    print("\nError: Filename must have an extension (e.g., filename.txt)\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  if (fs_create(path) == 0) {
-    terminal_printf("\nCreated: %s\n", path);
-  }
-}
-
-static void cmd_edit(const char *filename)
-{
-    if (!filename || *filename == '\0') {
-        terminal_writestring("Usage: edit [filename]\n");
-        return;
-    }
-    char path[PATH_MAX];
-    if (resolve_path(filename, path) < 0) return;
-    task_hold_output(1);
-    editor_open(path);
-    task_hold_output(0);
+  int result = create_file(path);
+  if (result < 0) print_error(path, result);
+  else printf("\nCreated: %s\n", path);
 }
 
 static void cmd_write(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: write [filename]\n");
+    print("Usage: write [filename]\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  terminal_writestring("\nEnter text: ");
-  keyboard_readline(text_buf, sizeof(text_buf));
-  int bytes = fs_write(path, text_buf, strlen(text_buf));
-  if (bytes >= 0) {
-    terminal_printf("Written to %s (%d bytes)\n", path, bytes);
-  }
+  print("\nEnter text: ");
+  read_line(text_buf, sizeof(text_buf));
+  int bytes = strlen(text_buf);
+  int result = file_size(path); /* only files that exist already */
+  if (result < 0) print_error(path, result);
+  else if (save_text(path, text_buf, bytes) == 0)
+    printf("Written to %s (%d bytes)\n", path, bytes);
 }
 
 static void cmd_see(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: see [filename]\n");
+    print("Usage: see [filename]\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
   char *text = load_text(path, NULL);
   if (!text) return;
-  terminal_putchar('\n');
-  terminal_writestring(text);
-  terminal_putchar('\n');
-  kfree(text);
+  print_char('\n');
+  print(text);
+  print_char('\n');
+  free(text);
 }
 
 static void cmd_laf(void) {
-  terminal_writestring("\n");
-  fs_list_dir(current_dir);
+  print("\n");
+  list_directory(current_dir, 0);
 }
 
 static void cmd_date(void) {
   rtc_time_t t;
-  if (rtc_read(&t) < 0) {
-    terminal_writestring("\nError: could not read the clock.\n");
+  if (get_time(&t) < 0) {
+    print("\nError: could not read the clock.\n");
     return;
   }
-  terminal_printf("\nSystem Date: %d-%02d-%02d %02d:%02d:%02d UTC\n", t.year,
+  printf("\nSystem Date: %d-%02d-%02d %02d:%02d:%02d UTC\n", t.year,
                   t.month, t.day, t.hour, t.minute, t.second);
 }
 
 static void cmd_alive(void) {
-  uint32_t secs = timer_get_uptime_seconds();
+  uint32_t secs = (uptime_ms() / 1000);
   uint32_t h = secs / 3600;
   uint32_t m = (secs % 3600) / 60;
   uint32_t s = secs % 60;
-  terminal_printf("\nUptime: %02d:%02d:%02d\n", h, m, s);
+  printf("\nUptime: %02d:%02d:%02d\n", h, m, s);
 }
 
 /* Parse a signed decimal integer at *s and advance past it.
@@ -435,20 +520,20 @@ static void cmd_calc(const char *arg) {
     overflow = __builtin_mul_overflow(n1, n2, &result);
   else {
     if (n2 == 0) {
-      terminal_writestring("\nError: Division by zero.\n");
+      print("\nError: Division by zero.\n");
       return;
     }
     result = n1 / n2; /* parse_int never yields INT_MIN, so this cannot trap */
   }
   if (overflow) {
-    terminal_writestring("\nError: Result out of range.\n");
+    print("\nError: Result out of range.\n");
     return;
   }
-  terminal_printf("\nResult: %d\n", result);
+  printf("\nResult: %d\n", result);
   return;
 
 invalid:
-  terminal_writestring("\nError: Invalid expression. Use: calc 5 + 3\n");
+  print("\nError: Invalid expression. Use: calc 5 + 3\n");
 }
 
 static void cmd_color(const char *arg) {
@@ -465,25 +550,25 @@ static void cmd_color(const char *arg) {
   else if (strcmp(arg, "cyan") == 0)
     shell_text_color = COLOR_LIGHT_CYAN;
   else {
-    terminal_writestring("\nUsage: color [red|green|blue|white|yellow|cyan]\n");
+    print("\nUsage: color [red|green|blue|white|yellow|cyan]\n");
     return;
   }
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
-  terminal_writestring("\nColor changed.\n");
+  set_color(shell_text_color, COLOR_BLACK);
+  print("\nColor changed.\n");
 }
 
 static void cmd_show_history(void) {
-  terminal_writestring("\nCommand History:\n");
+  print("\nCommand History:\n");
   for (int i = 0; i < history_count; i++) {
-    terminal_printf("  [%d] %s\n", i + 1, shell_history[i]);
+    printf("  [%d] %s\n", i + 1, shell_history[i]);
   }
 }
 
 static void cmd_todo(const char *arg) {
-  terminal_writestring("\n");
+  print("\n");
   if (strncmp(arg, "add ", 4) == 0) {
     if (todo_count >= TODO_MAX) {
-      terminal_writestring("Todo list is full!\n");
+      print("Todo list is full!\n");
       return;
     }
     const char *text = arg + 4;
@@ -494,7 +579,7 @@ static void cmd_todo(const char *arg) {
       len--;
     if (len >= (int)sizeof(todos[0].text)) {
       len = sizeof(todos[0].text) - 1;
-      terminal_printf("Note: task shortened to %d characters.\n", len);
+      printf("Note: task shortened to %d characters.\n", len);
     }
 
     todos[todo_count].id = todo_next_id++;
@@ -502,12 +587,12 @@ static void cmd_todo(const char *arg) {
     strncpy(todos[todo_count].text, text, len);
     todos[todo_count].text[len] = '\0';
     todo_count++;
-    terminal_writestring("Task added.\n");
+    print("Task added.\n");
   } else if (strcmp(arg, "list") == 0) {
     if (todo_count == 0)
-      terminal_writestring("No tasks in your to-do list.\n");
+      print("No tasks in your to-do list.\n");
     for (int i = 0; i < todo_count; i++) {
-      terminal_printf("  [%d] [%c] %s\n", todos[i].id,
+      printf("  [%d] [%c] %s\n", todos[i].id,
                       todos[i].done ? 'x' : ' ', todos[i].text);
     }
   } else if (strncmp(arg, "done ", 5) == 0) {
@@ -515,17 +600,17 @@ static void cmd_todo(const char *arg) {
     for (int i = 0; i < todo_count; i++) {
       if (todos[i].id == id) {
         todos[i].done = 1;
-        terminal_writestring("Task marked as done.\n");
+        print("Task marked as done.\n");
         return;
       }
     }
-    terminal_writestring("Task ID not found.\n");
+    print("Task ID not found.\n");
   } else if (strcmp(arg, "clear") == 0) {
     todo_count = 0;
     todo_next_id = 1;
-    terminal_writestring("Todo list cleared.\n");
+    print("Todo list cleared.\n");
   } else {
-    terminal_writestring(
+    print(
         "Usage: todo [add \"text\" | list | done <id> | clear]\n");
   }
 }
@@ -553,9 +638,9 @@ static void cmd_passgen(const char *arg) {
   if (len <= 0 || len > 64)
     len = 16; 
 
-  srand(timer_get_ticks());
+  srand(uptime_ms());
 
-  terminal_writestring("\n  Generated: ");
+  print("\n  Generated: ");
   for (int i = 0; i < len; i++) {
     char c;
     if (numbers_only) {
@@ -566,38 +651,36 @@ static void cmd_passgen(const char *arg) {
     } else {
       c = 33 + (rand() % 94); 
     }
-    terminal_putchar(c);
+    print_char(c);
   }
-  terminal_writestring("\n");
+  print("\n");
 }
 
 static void cmd_notes(const char *arg) {
-  terminal_writestring("\n");
+  print("\n");
   if (strcmp(arg, "new") == 0) {
-    terminal_writestring("Title: ");
+    print("Title: ");
     char title[32];
-    keyboard_readline(title, sizeof(title));
+    read_line(title, sizeof(title));
 
-    terminal_writestring("Body: ");
-    keyboard_readline(text_buf, sizeof(text_buf));
+    print("Body: ");
+    read_line(text_buf, sizeof(text_buf));
 
     char raw_filename[PATH_MAX];
-    strcpy(raw_filename, "note_");
+    strcpy(raw_filename, NOTE_PREFIX);
     strncpy(raw_filename + 5, title, NOTE_TITLE_MAX);
     raw_filename[5 + NOTE_TITLE_MAX] = '\0';
     
     char path[PATH_MAX];
     if (resolve_path(raw_filename, path) < 0) return;
 
-    if (fs_size(path) < 0 && fs_create(path) < 0) return;
-    if (fs_write(path, text_buf, strlen(text_buf)) >= 0)
-      terminal_writestring("Saved.\n");
+    if (save_text(path, text_buf, strlen(text_buf)) == 0) print("Saved.\n");
   } else if (strcmp(arg, "list") == 0) {
-    terminal_writestring("Notes:\n");
-    fs_list_notes(current_dir);
+    print("Notes:\n");
+    list_directory(current_dir, 1);
   } else if (strncmp(arg, "view ", 5) == 0) {
     char raw_filename[PATH_MAX];
-    strcpy(raw_filename, "note_");
+    strcpy(raw_filename, NOTE_PREFIX);
 
     const char *title = arg + 5;
     if (*title == '"')
@@ -614,191 +697,192 @@ static void cmd_notes(const char *arg) {
     char path[PATH_MAX];
     if (resolve_path(raw_filename, path) < 0) return;
 
-    if (fs_size(path) < 0) {
-      terminal_writestring("Note not found.\n");
+    if (file_size(path) < 0) {
+      print("Note not found.\n");
       return;
     }
     char *text = load_text(path, NULL);
     if (!text) return;
-    terminal_printf("--- %s ---\n%s\n", raw_filename + 5, text);
-    kfree(text);
+    printf("--- %s ---\n%s\n", raw_filename + 5, text);
+    free(text);
   } else {
-    terminal_writestring("Usage: notes [new | list | view <title>]\n");
+    print("Usage: notes [new | list | view <title>]\n");
   }
 }
 
 static void cmd_del(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: del [filename]\n");
+    print("Usage: del [filename]\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  if (fs_is_dir(path)) {
-    terminal_printf("Error: '%s' is a directory. Use deld.\n", path);
+  if (is_directory(path)) {
+    printf("Error: '%s' is a directory. Use deld.\n", path);
     return;
   }
-  if (fs_delete(path) == 0) {
-    terminal_printf("Deleted: %s\n", path);
-  } else {
-    terminal_printf("Error: file '%s' not found.\n", path);
-  }
+  int result = delete_file(path);
+  if (result < 0) print_error(path, result);
+  else printf("Deleted: %s\n", path);
 }
 
 static void fm_pause(void) {
-  terminal_writestring("\n  Press any key to return...");
-  keyboard_getchar();
+  print("\n  Press any key to return...");
+  read_key();
 }
 
 /* Ask for a filename and resolve it. Returns 0 on success, -1 on error. */
 static int fm_ask_path(char *path) {
   char name[PATH_MAX];
-  terminal_writestring("\n  Enter filename: ");
-  keyboard_readline(name, sizeof(name));
+  print("\n  Enter filename: ");
+  read_line(name, sizeof(name));
   if (name[0] == '\0') {
-    terminal_writestring("  Error: no filename given.\n");
+    print("  Error: no filename given.\n");
     return -1;
   }
   return resolve_path(name, path);
 }
 
 static void cmd_fm(void) {
-  task_hold_output(1);
+  hold_output(1);
   while (1) {
-    terminal_clear();
-    terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
-    terminal_writestring("  === MiniOS File Manager ===\n");
-    terminal_setcolor(shell_text_color, COLOR_BLACK);
+    clear_screen();
+    set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
+    print("  === MiniOS File Manager ===\n");
+    set_color(shell_text_color, COLOR_BLACK);
 
-    terminal_writestring("  Files:\n");
-    fs_list_dir(current_dir);
+    print("  Files:\n");
+    list_directory(current_dir, 0);
 
-    terminal_setcolor(COLOR_YELLOW, COLOR_BLACK);
-    terminal_writestring("\n  [C]reate  [R]ead  [D]elete  [Q]uit\n  > ");
+    set_color(COLOR_YELLOW, COLOR_BLACK);
+    print("\n  [C]reate  [R]ead  [D]elete  [Q]uit\n  > ");
 
     char path[PATH_MAX];
-    char c = keyboard_getchar();
-    if (c == 'q' || c == 'Q')
+    int c = read_key();
+    if (c < 0 || c == 'q' || c == 'Q')
       break;
     if (c == 'c' || c == 'C') {
-      terminal_putchar('C');
-      if (fm_ask_path(path) < 0 || fs_create(path) < 0) {
+      print_char('C');
+      int result = fm_ask_path(path);
+      if (result == 0) {
+        result = create_file(path);
+        if (result < 0) print_error(path, result);
+      }
+      if (result < 0) {
         fm_pause();
         continue;
       }
-      terminal_writestring("  Enter text: ");
-      keyboard_readline(text_buf, sizeof(text_buf));
-      if (fs_write(path, text_buf, strlen(text_buf)) < 0) fm_pause();
+      print("  Enter text: ");
+      read_line(text_buf, sizeof(text_buf));
+      if (save_text(path, text_buf, strlen(text_buf)) < 0) fm_pause();
     } else if (c == 'r' || c == 'R') {
-      terminal_putchar('R');
+      print_char('R');
       if (fm_ask_path(path) == 0) {
         char *text = load_text(path, NULL);
         if (text)
-          terminal_printf("\n  --- %s ---\n  %s\n  ------------", path, text);
-        kfree(text);
+          printf("\n  --- %s ---\n  %s\n  ------------", path, text);
+        free(text);
       }
       fm_pause();
     } else if (c == 'd' || c == 'D') {
-      terminal_putchar('D');
+      print_char('D');
       if (fm_ask_path(path) == 0)
         cmd_del(path);
       fm_pause();
     }
   }
-  terminal_clear();
-  task_hold_output(0);
+  clear_screen();
+  hold_output(0);
 }
 
 static void cmd_cpy(const char *arg) {
   char src[INPUT_MAX], dst[INPUT_MAX];
   char path_src[PATH_MAX], path_dst[PATH_MAX];
   if (split_two(arg, src, dst) < 0) {
-    terminal_writestring("Usage: cpy [src] [dst]\n");
+    print("Usage: cpy [src] [dst]\n");
     return;
   }
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dst) < 0) return;
   if (copy_file(path_src, path_dst) < 0) return;
-  terminal_printf("Copied: %s -> %s\n", path_src, path_dst);
+  printf("Copied: %s -> %s\n", path_src, path_dst);
 }
 
 static void cmd_mov(const char *arg) {
   char src[INPUT_MAX], dst[INPUT_MAX];
   char path_src[PATH_MAX], path_dir[PATH_MAX], path_dst[PATH_MAX];
   if (split_two(arg, src, dst) < 0) {
-    terminal_writestring("Usage: mov [src] [dst_dir]\n");
+    print("Usage: mov [src] [dst_dir]\n");
     return;
   }
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dir) < 0) return;
-  if (!fs_is_dir(path_dir)) {
-    terminal_printf("Error: Destination directory '%s' does not exist.\n", path_dir);
+  if (!is_directory(path_dir)) {
+    printf("Error: Destination directory '%s' does not exist.\n", path_dir);
     return;
   }
   if (path_resolve(path_dir, strrchr(path_src, '/') + 1, path_dst) < 0) {
-    terminal_printf("Error: path too long (max %d chars).\n", PATH_MAX - 1);
+    printf("Error: path too long (max %d chars).\n", PATH_MAX - 1);
     return;
   }
   if (copy_file(path_src, path_dst) < 0) return;
-  fs_delete(path_src);
-  terminal_printf("Moved: %s -> %s\n", path_src, path_dst);
+  delete_file(path_src);
+  printf("Moved: %s -> %s\n", path_src, path_dst);
 }
 
 static void cmd_rename(const char *arg) {
   char src[INPUT_MAX], dst[INPUT_MAX];
   char path_src[PATH_MAX], path_dst[PATH_MAX];
   if (split_two(arg, src, dst) < 0) {
-    terminal_writestring("Usage: rename [src] [new_name]\n");
+    print("Usage: rename [src] [new_name]\n");
     return;
   }
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dst) < 0) return;
   if (copy_file(path_src, path_dst) < 0) return;
-  fs_delete(path_src);
-  terminal_printf("Renamed: %s -> %s\n", path_src, path_dst);
+  delete_file(path_src);
+  printf("Renamed: %s -> %s\n", path_src, path_dst);
 }
 
 static void cmd_look(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: look [name]\n");
+    print("Usage: look [name]\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  if (fs_size(path) >= 0) {
-    terminal_printf("Found: %s\n", path);
+  if (file_size(path) >= 0) {
+    printf("Found: %s\n", path);
   } else {
-    terminal_printf("Not found: %s\n", path);
+    printf("Not found: %s\n", path);
   }
 }
 
 static void cmd_wdir(void) {
-  terminal_printf("%s\n", current_dir);
+  printf("%s\n", current_dir);
 }
 
 static void cmd_goto(const char *arg) {
   char new_dir[PATH_MAX];
   if (resolve_path(*arg ? arg : "/root", new_dir) < 0) return;
-  if (!fs_is_dir(new_dir)) {
-    terminal_printf("Error: Directory '%s' does not exist.\n", new_dir);
+  if (go_to_directory(new_dir) < 0) {
+    printf("Error: Directory '%s' does not exist.\n", new_dir);
     return;
   }
   strcpy(current_dir, new_dir);
-  terminal_printf("Moved to: %s\n", current_dir);
+  printf("Moved to: %s\n", current_dir);
 }
 
 static void cmd_mkd(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: mkd [dir]\n");
+    print("Usage: mkd [dir]\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  if (fs_create_dir(path) == 0) {
-    terminal_printf("Directory created: %s\n", path);
-  } else {
-    terminal_printf("Error: could not create directory '%s'\n", path);
-  }
+  int result = make_directory(path);
+  if (result < 0) print_error(path, result);
+  else printf("Directory created: %s\n", path);
 }
 
 /* File names on the disk ignore upper and lower case */
@@ -813,32 +897,57 @@ static int same_path(const char *a, const char *b) {
 
 static void cmd_deld(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: deld [dir]\n");
+    print("Usage: deld [dir]\n");
     return;
   }
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  if (!fs_is_dir(path)) {
-    terminal_printf("Error: directory '%s' not found.\n", path);
+  if (!is_directory(path)) {
+    printf("Error: directory '%s' not found.\n", path);
     return;
   }
   if (same_path(path, "/") || same_path(path, "/root")) {
-    terminal_printf("Error: '%s' is a system directory.\n", path);
+    printf("Error: '%s' is a system directory.\n", path);
     return;
   }
   if (same_path(path, current_dir)) {
-    terminal_writestring("Error: cannot delete the current directory.\n");
+    print("Error: cannot delete the current directory.\n");
     return;
   }
-  if (fs_delete(path) == 0) {
-    terminal_printf("Directory deleted: %s\n", path);
-  } else {
-    terminal_printf("Error: directory '%s' is not empty.\n", path);
-  }
+  int result = delete_file(path);
+  if (result < 0) print_error(path, result);
+  else printf("Directory deleted: %s\n", path);
 }
 
 static void cmd_dtree(void) {
-  fs_print_tree(current_dir);
+  char last[MAX_DEPTH];
+  set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
+  printf("%s\n", current_dir);
+  set_color(shell_text_color, COLOR_BLACK);
+  print_tree(current_dir, 0, last);
+}
+
+/* Tell how a program ended, if there is something to tell */
+static void report(int id, const task_result_t *result, int background) {
+  const char *how = result->end == TASK_STOPPED ? "stopped"
+                  : result->end == TASK_CRASHED ? "crashed" : "finished";
+  if (background) {
+    start_of_line();
+    printf("[%d] %s %s.\n", id, result->name, how);
+  } else if (result->end == TASK_STOPPED) {
+    start_of_line();
+    printf("%s stopped.\n", result->name);
+  } else if (result->end == TASK_FINISHED && result->code != 0) {
+    start_of_line();
+    printf("%s ended with code %d.\n", result->name, result->code);
+  }
+}
+
+/* Report background programs that have ended */
+static void clean_up(void) {
+  task_result_t result;
+  int id;
+  while ((id = collect(&result)) > 0) report(id, &result, 1);
 }
 
 /* Start `line` ("name arguments", optionally ending in "&"). Names without a
@@ -856,62 +965,74 @@ static int run_program(const char *line) {
   memcpy(name, command, n);
   name[n] = '\0';
   const char *dir = strchr(name, '/') ? current_dir : "/bin";
-  if (n == 0 || path_resolve(dir, name, path) < 0 || fs_size(path) < 0) return -1;
+  if (n == 0 || path_resolve(dir, name, path) < 0) return -1;
 
-  int id = program_start(path, command, current_dir);
-  if (id < 0) return 0;
-  if (background) terminal_printf("[%d] %s started.\n", id, name);
-  else task_run_foreground(id);
+  int id = start_program(path, command);
+  if (id == ERR_NOT_FOUND) return -1;
+  if (id < 0) {
+    printf("Error: cannot run '%s': %s.\n", path, error_text(id));
+  } else if (background) {
+    printf("[%d] %s started.\n", id, name);
+  } else {
+    task_result_t result;
+    if (wait_for(id, &result) == 0) report(id, &result, 0);
+    set_color(shell_text_color, COLOR_BLACK);
+  }
   return 0;
 }
 
 static void cmd_run(const char *arg) {
   if (*arg == '\0') {
-    terminal_writestring("Usage: run [program] [arguments] [&]\nPrograms:\n");
-    if (fs_is_dir("/bin")) fs_list_dir("/bin");
-    else terminal_writestring("  (none: programs are on the disk, see README)\n");
+    print("Usage: run [program] [arguments] [&]\nPrograms:\n");
+    list_directory("/bin", 0);
   } else if (run_program(arg) < 0) {
-    terminal_writestring("Error: program not found. Type 'run' for a list.\n");
+    print("Error: program not found. Type 'run' for a list.\n");
   }
 }
 
 static void cmd_kill(const char *arg) {
   int id;
   if (parse_int(&arg, &id) < 0) {
-    terminal_writestring("Usage: kill [id]   (see 'tasks')\n");
-  } else if (task_kill(id) < 0) {
-    terminal_printf("Error: no program with id %d.\n", id);
-  } else {
-    task_yield(); /* let it end now, so the prompt can report it */
+    print("Usage: kill [id]   (see 'tasks')\n");
+  } else if (kill(id) < 0) {
+    printf("Error: no program with id %d.\n", id);
   }
 }
 
+static void cmd_tasks(void) {
+  static const char *const status[] = {"ready", "waiting", "sleeping", "ended"};
+  task_info_t tasks[32];
+  int count = list_tasks(tasks, 32);
+  for (int i = 0; i < count && i < 32; i++)
+    printf("  [%d] %-24s %s\n", tasks[i].id, tasks[i].name,
+           tasks[i].id == my_id() ? "running" : status[tasks[i].status]);
+}
+
 static void cmd_whoiam(void) {
-  terminal_writestring("root\n");
+  print("root\n");
 }
 
 static void cmd_rst(void) {
-  terminal_writestring("Restarting OS...\n");
-  struct {
-    uint16_t limit;
-    uint32_t base;
-  } __attribute__((packed)) idtr = {0, 0};
-  __asm__ volatile("lidt %0; int3" :: "m"(idtr));
+  print("Restarting OS...\n");
+  restart();
 }
 
 static void cmd_bye(void) {
-  terminal_writestring("Shutting down MiniOS... Goodbye.\n");
+  print("Shutting down MiniOS... Goodbye.\n");
   power_off();
 }
 
 static void cmd_disk(void) {
-  fs_print_usage();
+  system_info_t info;
+  if (get_system(&info) < 0) return;
+  printf("Storage : %s\nSize    : %u KB\nFree    : %u KB\nItems   : %d\n",
+         info.storage, info.disk_kb, info.disk_free_kb, count_below("/"));
 }
 
 static void cmd_hunt(const char *arg) {
   char file[INPUT_MAX], word[INPUT_MAX], path[PATH_MAX];
   if (split_two(arg, file, word) < 0) {
-    terminal_writestring("Usage: hunt [file] [word]\n");
+    print("Usage: hunt [file] [word]\n");
     return;
   }
   if (resolve_path(file, path) < 0) return;
@@ -924,7 +1045,7 @@ static void cmd_hunt(const char *arg) {
     if (*p == '\n') {
       *p = '\0';
       if (mini_strstr(start, word)) {
-        terminal_printf("Line %d: \"%s\"\n", line, start);
+        printf("Line %d: \"%s\"\n", line, start);
       }
       *p = '\n';
       start = p + 1;
@@ -933,14 +1054,14 @@ static void cmd_hunt(const char *arg) {
     p++;
   }
   if (mini_strstr(start, word)) {
-    terminal_printf("Line %d: \"%s\"\n", line, start);
+    printf("Line %d: \"%s\"\n", line, start);
   }
-  kfree(buf);
+  free(buf);
 }
 
 static void cmd_cnt(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: cnt [file]\n");
+    print("Usage: cnt [file]\n");
     return;
   }
   char path[PATH_MAX];
@@ -960,15 +1081,15 @@ static void cmd_cnt(const char *arg) {
     }
   }
   if (bytes > 0 && buf[bytes-1] != '\n') lines++;
-  terminal_printf("Lines : %d\nWords : %d\nBytes : %d\n", lines, words, bytes);
-  kfree(buf);
+  printf("Lines : %d\nWords : %d\nBytes : %d\n", lines, words, bytes);
+  free(buf);
 }
 
 static void cmd_top(const char *arg) {
   char file[INPUT_MAX], number[INPUT_MAX], path[PATH_MAX];
   int count = 10;
   if (*arg == '\0') {
-    terminal_writestring("Usage: top [file] [n]\n");
+    print("Usage: top [file] [n]\n");
     return;
   }
   if (split_two(arg, file, number) == 0) count = atoi(number);
@@ -983,7 +1104,7 @@ static void cmd_top(const char *arg) {
   while (*p && line <= count) {
     if (*p == '\n') {
       *p = '\0';
-      terminal_printf("Line %d: %s\n", line, start);
+      printf("Line %d: %s\n", line, start);
       *p = '\n';
       start = p + 1;
       line++;
@@ -991,16 +1112,16 @@ static void cmd_top(const char *arg) {
     p++;
   }
   if (*start && line <= count) {
-    terminal_printf("Line %d: %s\n", line, start);
+    printf("Line %d: %s\n", line, start);
   }
-  kfree(buf);
+  free(buf);
 }
 
 static void cmd_btm(const char *arg) {
   char file[INPUT_MAX], number[INPUT_MAX], path[PATH_MAX];
   int count = 10;
   if (*arg == '\0') {
-    terminal_writestring("Usage: btm [file] [n]\n");
+    print("Usage: btm [file] [n]\n");
     return;
   }
   if (split_two(arg, file, number) == 0) count = atoi(number);
@@ -1033,7 +1154,7 @@ static void cmd_btm(const char *arg) {
     if (*p == '\n') {
       *p = '\0';
       if (current_line >= start_line) {
-        terminal_printf("Line %d: %s\n", current_line, line_start);
+        printf("Line %d: %s\n", current_line, line_start);
       }
       *p = '\n';
       line_start = p + 1;
@@ -1042,154 +1163,156 @@ static void cmd_btm(const char *arg) {
     p++;
   }
   if (*line_start && current_line >= start_line) {
-    terminal_printf("Line %d: %s\n", current_line, line_start);
+    printf("Line %d: %s\n", current_line, line_start);
   }
-  kfree(buf);
+  free(buf);
 }
 
 static void cmd_flip(void) {
-  srand(timer_get_ticks());
-  if (rand() % 2 == 0) terminal_writestring("Heads!\n");
-  else terminal_writestring("Tails!\n");
+  srand(uptime_ms());
+  if (rand() % 2 == 0) print("Heads!\n");
+  else print("Tails!\n");
 }
 
 static void cmd_dice(void) {
-  srand(timer_get_ticks());
-  terminal_printf("You rolled: %d\n", (rand() % 6) + 1);
+  srand(uptime_ms());
+  printf("You rolled: %d\n", (rand() % 6) + 1);
 }
 
 static void cmd_splash(void) {
-  terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
-  terminal_writestring("\n  === Welcome to MiniOS ===\n\n");
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
+  set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
+  print("\n  === Welcome to MiniOS ===\n\n");
+  set_color(shell_text_color, COLOR_BLACK);
 }
 
 static void cmd_ver(void) {
-  terminal_writestring("MiniOS v1.0\n");
+  print("MiniOS v1.0\n");
 }
 
 static void cmd_ref(const char *arg) {
   if (!arg || *arg == '\0') {
-    terminal_writestring("Usage: ref [cmd]\n");
+    print("Usage: ref [cmd]\n");
     return;
   }
   if (strcmp(arg, "new") == 0) {
-    terminal_writestring("  new [file] -- Create empty file\n  Example: new notes.txt\n");
+    print("  new [file] -- Create empty file\n  Example: new notes.txt\n");
   } else if (strcmp(arg, "see") == 0) {
-    terminal_writestring("  see [file] -- Display file contents\n  Example: see notes.txt\n");
+    print("  see [file] -- Display file contents\n  Example: see notes.txt\n");
   } else if (strcmp(arg, "del") == 0) {
-    terminal_writestring("  del [file] -- permanently deletes a file\n  Example: del notes.txt\n");
+    print("  del [file] -- permanently deletes a file\n  Example: del notes.txt\n");
   } else if (strcmp(arg, "cpy") == 0) {
-    terminal_writestring("  cpy [src] [dst] -- Copy a file\n  Example: cpy notes.txt backup.txt\n");
+    print("  cpy [src] [dst] -- Copy a file\n  Example: cpy notes.txt backup.txt\n");
   } else if (strcmp(arg, "mov") == 0) {
-    terminal_writestring("  mov [src] [dir] -- Move a file into a directory\n  Example: mov notes.txt docs\n");
+    print("  mov [src] [dir] -- Move a file into a directory\n  Example: mov notes.txt docs\n");
   } else if (strcmp(arg, "rename") == 0) {
-    terminal_writestring("  rename [src] [new_name] -- Rename a file\n  Example: rename old.txt new.txt\n");
+    print("  rename [src] [new_name] -- Rename a file\n  Example: rename old.txt new.txt\n");
   } else if (strcmp(arg, "look") == 0) {
-    terminal_writestring("  look [name] -- Search for a file\n  Example: look todo\n");
+    print("  look [name] -- Search for a file\n  Example: look todo\n");
   } else if (strcmp(arg, "laf") == 0) {
-    terminal_writestring("  laf -- List files\n  Example: laf\n");
+    print("  laf -- List files\n  Example: laf\n");
   } else if (strcmp(arg, "wdir") == 0) {
-    terminal_writestring("  wdir -- Show current directory\n  Example: wdir\n");
+    print("  wdir -- Show current directory\n  Example: wdir\n");
   } else if (strcmp(arg, "goto") == 0) {
-    terminal_writestring("  goto [dir] -- Change directory\n  Example: goto docs\n");
+    print("  goto [dir] -- Change directory\n  Example: goto docs\n");
   } else if (strcmp(arg, "mkd") == 0) {
-    terminal_writestring("  mkd [dir] -- Create directory\n  Example: mkd projects\n");
+    print("  mkd [dir] -- Create directory\n  Example: mkd projects\n");
   } else if (strcmp(arg, "deld") == 0) {
-    terminal_writestring("  deld [dir] -- Delete directory\n  Example: deld projects\n");
+    print("  deld [dir] -- Delete directory\n  Example: deld projects\n");
   } else if (strcmp(arg, "dtree") == 0) {
-    terminal_writestring("  dtree -- Show directory tree\n  Example: dtree\n");
+    print("  dtree -- Show directory tree\n  Example: dtree\n");
   } else if (strcmp(arg, "run") == 0) {
-    terminal_writestring("  run [program] [&] -- Run a program from /bin; Ctrl+C stops it.\n"
+    print("  run [program] [&] -- Run a program from /bin; Ctrl+C stops it.\n"
                          "  With & it runs in the background. 'run' alone lists programs.\n"
                          "  Example: run counter 5 &\n");
   } else if (strcmp(arg, "tasks") == 0) {
-    terminal_writestring("  tasks -- List running programs\n  Example: tasks\n");
+    print("  tasks -- List running programs\n  Example: tasks\n");
   } else if (strcmp(arg, "kill") == 0) {
-    terminal_writestring("  kill [id] -- Stop a program\n  Example: kill 1\n");
+    print("  kill [id] -- Stop a program\n  Example: kill 1\n");
   } else if (strcmp(arg, "cls") == 0) {
-    terminal_writestring("  cls -- Clear screen\n  Example: cls\n");
+    print("  cls -- Clear screen\n  Example: cls\n");
   } else if (strcmp(arg, "wrt") == 0) {
-    terminal_writestring("  wrt [text] -- Print text\n  Example: wrt Hello from MiniOS\n");
+    print("  wrt [text] -- Print text\n  Example: wrt Hello from MiniOS\n");
   } else if (strcmp(arg, "osinfo") == 0) {
-    terminal_writestring("  osinfo -- OS name and version\n  Example: osinfo\n");
+    print("  osinfo -- OS name and version\n  Example: osinfo\n");
   } else if (strcmp(arg, "alive") == 0 || strcmp(arg, "uptime") == 0) {
-    terminal_writestring("  alive / uptime -- Uptime since boot\n  Example: uptime\n");
+    print("  alive / uptime -- Uptime since boot\n  Example: uptime\n");
   } else if (strcmp(arg, "whoiam") == 0) {
-    terminal_writestring("  whoiam -- Current user\n  Example: whoiam\n");
+    print("  whoiam -- Current user\n  Example: whoiam\n");
   } else if (strcmp(arg, "rst") == 0) {
-    terminal_writestring("  rst -- Restart OS\n  Example: rst\n");
+    print("  rst -- Restart OS\n  Example: rst\n");
+  } else if (strcmp(arg, "exit") == 0) {
+    print("  exit -- Close this shell\n  Example: exit\n");
   } else if (strcmp(arg, "bye") == 0) {
-    terminal_writestring("  bye -- Power off\n  Example: bye\n");
+    print("  bye -- Power off\n  Example: bye\n");
   } else if (strcmp(arg, "memo") == 0) {
-    terminal_writestring("  memo -- Memory stats\n  Example: memo\n");
+    print("  memo -- Memory stats\n  Example: memo\n");
   } else if (strcmp(arg, "disk") == 0) {
-    terminal_writestring("  disk -- Filesystem stats\n  Example: disk\n");
+    print("  disk -- Filesystem stats\n  Example: disk\n");
   } else if (strcmp(arg, "hunt") == 0) {
-    terminal_writestring("  hunt [file] [word] -- Search in file\n  Example: hunt notes.txt meeting\n");
+    print("  hunt [file] [word] -- Search in file\n  Example: hunt notes.txt meeting\n");
   } else if (strcmp(arg, "cnt") == 0) {
-    terminal_writestring("  cnt [file] -- Count words/lines\n  Example: cnt notes.txt\n");
+    print("  cnt [file] -- Count words/lines\n  Example: cnt notes.txt\n");
   } else if (strcmp(arg, "top") == 0) {
-    terminal_writestring("  top [file] [n] -- First N lines\n  Example: top notes.txt 3\n");
+    print("  top [file] [n] -- First N lines\n  Example: top notes.txt 3\n");
   } else if (strcmp(arg, "btm") == 0) {
-    terminal_writestring("  btm [file] [n] -- Last N lines\n  Example: btm notes.txt 3\n");
+    print("  btm [file] [n] -- Last N lines\n  Example: btm notes.txt 3\n");
   } else if (strcmp(arg, "todo") == 0) {
-    terminal_writestring("  todo -- To-do list manager\n  Example: todo\n");
+    print("  todo -- To-do list manager\n  Example: todo\n");
   } else if (strcmp(arg, "calc") == 0) {
-    terminal_writestring("  calc -- Calculator\n  Example: calc\n");
+    print("  calc -- Calculator\n  Example: calc\n");
   } else if (strcmp(arg, "passgen") == 0) {
-    terminal_writestring("  passgen [n] -- Password generator\n  Example: passgen 16\n");
+    print("  passgen [n] -- Password generator\n  Example: passgen 16\n");
   } else if (strcmp(arg, "flip") == 0) {
-    terminal_writestring("  flip -- Flip a coin\n  Example: flip\n");
+    print("  flip -- Flip a coin\n  Example: flip\n");
   } else if (strcmp(arg, "dice") == 0) {
-    terminal_writestring("  dice -- Roll a dice\n  Example: dice\n");
+    print("  dice -- Roll a dice\n  Example: dice\n");
   } else if (strcmp(arg, "color") == 0) {
-    terminal_writestring("  color [name] -- Change text colour\n  Example: color green\n");
+    print("  color [name] -- Change text colour\n  Example: color green\n");
   } else if (strcmp(arg, "splash") == 0) {
-    terminal_writestring("  splash -- Show boot screen\n  Example: splash\n");
+    print("  splash -- Show boot screen\n  Example: splash\n");
   } else if (strcmp(arg, "ver") == 0) {
-    terminal_writestring("  ver -- Version info\n  Example: ver\n");
+    print("  ver -- Version info\n  Example: ver\n");
   } else if (strcmp(arg, "ref") == 0) {
-    terminal_writestring("  ref [cmd] -- Help for a command\n  Example: ref del\n");
+    print("  ref [cmd] -- Help for a command\n  Example: ref del\n");
   } else if (strcmp(arg, "cmds") == 0) {
-    terminal_writestring("  cmds -- List all commands\n  Example: cmds\n");
+    print("  cmds -- List all commands\n  Example: cmds\n");
   } else {
-    terminal_printf("  %s -- see 'cmds' for a full list of commands.\n", arg);
+    printf("  %s -- see 'cmds' for a full list of commands.\n", arg);
   }
 }
 
 static void cmd_sysinfo(void) {
-  uint32_t secs = timer_get_uptime_seconds();
+  uint32_t secs = (uptime_ms() / 1000);
   uint32_t h = secs / 3600;
   uint32_t m = (secs % 3600) / 60;
   uint32_t s = secs % 60;
 
-  terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
-  terminal_writestring("\n  ================================\n");
-  terminal_writestring("  MiniOS v1.0 - by Ahmed Ali\n");
-  terminal_writestring("  ================================\n");
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
+  set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
+  print("\n  ================================\n");
+  print("  MiniOS v1.0 - by Ahmed Ali\n");
+  print("  ================================\n");
+  set_color(shell_text_color, COLOR_BLACK);
 
-  terminal_printf("  Files stored: %d\n", fs_get_total_files());
-  terminal_printf("  RAM free    : %u of %u KB\n", (unsigned)pmm_free_kb(),
-                  (unsigned)pmm_ram_kb());
-  terminal_printf("  Uptime      : %02d:%02d:%02d\n", h, m, s);
-  terminal_printf("  Commands run: %d\n", total_commands_run);
+  printf("  Files stored: %d\n", count_below("/"));
+  system_info_t info;
+  if (get_system(&info) == 0)
+    printf("  RAM free    : %u of %u KB\n", info.ram_free_kb, info.ram_kb);
+  printf("  Uptime      : %02d:%02d:%02d\n", h, m, s);
+  printf("  Commands run: %d\n", total_commands_run);
 
-  terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
-  terminal_writestring("  ================================\n");
-  terminal_setcolor(shell_text_color, COLOR_BLACK);
+  set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
+  print("  ================================\n");
+  set_color(shell_text_color, COLOR_BLACK);
 }
 
 /* --------------------------------------------------------------------------
  * Shell main loop
  * -------------------------------------------------------------------------- */
-void shell_run(void) {
-  /* Enable interrupts so the keyboard IRQ fires */
-  __asm__ volatile("sti");
+int main(void) {
+  set_color(shell_text_color, COLOR_BLACK);
 
   while (1) {
-    task_clean_up();
+    clean_up();
     print_prompt();
     shell_readline(input_buf, INPUT_MAX);
     for (int n = strlen(input_buf); n > 0 && input_buf[n - 1] == ' '; n--)
@@ -1212,7 +1335,7 @@ void shell_run(void) {
       shell_history[HISTORY_MAX - 1][INPUT_MAX - 1] = '\0';
     }
     total_commands_run++;
-    task_clean_up();
+    clean_up();
 
     char cmd[64];
     const char *arg = "";
@@ -1232,11 +1355,10 @@ void shell_run(void) {
     /* Dispatch */
     if (strcmp(cmd, "cmds") == 0) cmd_cmds();
     else if (strcmp(cmd, "osinfo") == 0) cmd_osinfo();
-    else if (strcmp(cmd, "cls") == 0) terminal_clear();
+    else if (strcmp(cmd, "cls") == 0) clear_screen();
     else if (strcmp(cmd, "wrt") == 0) cmd_wrt(arg);
     else if (strcmp(cmd, "memo") == 0) cmd_memo();
     else if (strcmp(cmd, "new") == 0) cmd_new(arg);
-    else if (strcmp(cmd, "edit") == 0) cmd_edit(arg);
     else if (strcmp(cmd, "write") == 0) cmd_write(arg);
     else if (strcmp(cmd, "see") == 0) cmd_see(arg);
     else if (strcmp(cmd, "laf") == 0) cmd_laf();
@@ -1274,13 +1396,14 @@ void shell_run(void) {
     else if (strcmp(cmd, "ver") == 0) cmd_ver();
     else if (strcmp(cmd, "ref") == 0) cmd_ref(arg);
     else if (strcmp(cmd, "run") == 0) cmd_run(arg);
-    else if (strcmp(cmd, "tasks") == 0) task_print_list();
+    else if (strcmp(cmd, "tasks") == 0) cmd_tasks();
     else if (strcmp(cmd, "kill") == 0) cmd_kill(arg);
+    else if (strcmp(cmd, "exit") == 0) return 0;
     else if (run_program(line) < 0) {
-      terminal_setcolor(COLOR_LIGHT_RED, COLOR_BLACK);
-      terminal_printf("\nUnknown command: '%s'\n", cmd);
-      terminal_writestring("Type 'cmds' for a list of commands.\n");
-      terminal_setcolor(shell_text_color, COLOR_BLACK);
+      set_color(COLOR_LIGHT_RED, COLOR_BLACK);
+      printf("\nUnknown command: '%s'\n", cmd);
+      print("Type 'cmds' for a list of commands.\n");
+      set_color(shell_text_color, COLOR_BLACK);
     }
   }
 }

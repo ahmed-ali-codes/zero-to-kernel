@@ -123,32 +123,32 @@ static int fat_set(uint32_t cluster, uint32_t value) {
 static int free_chain(uint32_t cluster) {
     while (valid_cluster(cluster)) {
         int next = fat_get(cluster);
-        if (next < 0) return FS_IO_ERROR;
+        if (next < 0) return ERR_IO;
         if (next == CLUSTER_FREE) break;      /* damaged chain, stop here */
-        if (fat_set(cluster, CLUSTER_FREE) < 0) return FS_IO_ERROR;
+        if (fat_set(cluster, CLUSTER_FREE) < 0) return ERR_IO;
         free_clusters++;
         if (cluster < next_free) next_free = cluster;
         cluster = (uint32_t)next;
     }
-    return fat_sync() < 0 ? FS_IO_ERROR : FS_OK;
+    return fat_sync() < 0 ? ERR_IO : FS_OK;
 }
 
 /* Allocate `count` linked clusters. Nothing stays allocated on failure. */
 static int alloc_chain(uint32_t count, uint32_t *first) {
     uint32_t last = 0;
     *first = 0;
-    if (count > free_clusters) return FS_NO_SPACE;
+    if (count > free_clusters) return ERR_NO_SPACE;
 
     for (uint32_t c = next_free; count > 0; c++) {
         int value = c < cluster_limit ? fat_get(c) : -1;
         if (value < 0) {
             free_chain(*first);
-            return c < cluster_limit ? FS_IO_ERROR : FS_NO_SPACE;
+            return c < cluster_limit ? ERR_IO : ERR_NO_SPACE;
         }
         if (value != CLUSTER_FREE) continue;
         if (fat_set(c, CLUSTER_END) < 0 || (last && fat_set(last, c) < 0)) {
             free_chain(*first);
-            return FS_IO_ERROR;
+            return ERR_IO;
         }
         if (!last) *first = c;
         last = c;
@@ -298,7 +298,7 @@ static int find_in_dir(uint32_t dir, const char *name, found_t *f) {
     while ((result = next_file(dir, &index, f)) == 0) {
         if (same_name(f->name, name)) return FS_OK;
     }
-    return result < 0 ? FS_IO_ERROR : FS_NOT_FOUND;
+    return result < 0 ? ERR_IO : ERR_NOT_FOUND;
 }
 
 /* Find the directory cluster for a path */
@@ -310,9 +310,9 @@ static int find_dir(const char *path, uint32_t *dir) {
     if (strcmp(path, "/") == 0) return FS_OK;
     int result = find(path, &f);
     if (result != FS_OK) return result;
-    if (!is_dir(&f)) return FS_NOT_FOUND;
+    if (!is_dir(&f)) return ERR_NOT_FOUND;
     *dir = start_cluster(&f);
-    return valid_cluster(*dir) ? FS_OK : FS_IO_ERROR;
+    return valid_cluster(*dir) ? FS_OK : ERR_IO;
 }
 
 static int find(const char *path, found_t *f) {
@@ -328,9 +328,9 @@ static int find(const char *path, found_t *f) {
 
         int result = find_in_dir(dir, part, f);
         if (result != FS_OK || !*path) return result;
-        if (!is_dir(f)) return FS_NOT_FOUND;
+        if (!is_dir(f)) return ERR_NOT_FOUND;
         dir = start_cluster(f);
-        if (!valid_cluster(dir)) return FS_IO_ERROR;
+        if (!valid_cluster(dir)) return ERR_IO;
     }
 }
 
@@ -394,9 +394,9 @@ static int make_short_name(uint32_t dir, const char *name, uint8_t *out) {
         memcpy(out, base, (size_t)keep);
         memcpy(out + keep, tail, (size_t)tail_len);
         int used = short_name_used(dir, out);
-        if (used <= 0) return used < 0 ? FS_IO_ERROR : FS_OK;
+        if (used <= 0) return used < 0 ? ERR_IO : FS_OK;
     }
-    return FS_NO_SPACE;
+    return ERR_NO_SPACE;
 }
 
 static int clear_cluster(uint32_t cluster) {
@@ -413,20 +413,20 @@ static int clear_cluster(uint32_t cluster) {
 /* Add an empty cluster to the end of a directory */
 static int grow_dir(uint32_t dir) {
     uint32_t added;
-    if (dir == ROOT_DIR) return FS_NO_SPACE;      /* the root has a fixed size */
+    if (dir == ROOT_DIR) return ERR_NO_SPACE;      /* the root has a fixed size */
     int result = alloc_chain(1, &added);
     if (result != FS_OK) return result;
     if (clear_cluster(added) < 0) {
         free_chain(added);
-        return FS_IO_ERROR;
+        return ERR_IO;
     }
     for (;;) {
         int next = fat_get(dir);
-        if (next < 0) return FS_IO_ERROR;
+        if (next < 0) return ERR_IO;
         if (!valid_cluster((uint32_t)next)) break;
         dir = (uint32_t)next;
     }
-    return fat_set(dir, added) < 0 || fat_sync() < 0 ? FS_IO_ERROR : FS_OK;
+    return fat_set(dir, added) < 0 || fat_sync() < 0 ? ERR_IO : FS_OK;
 }
 
 /* Find `count` free entries in a row, growing the directory if needed */
@@ -435,7 +435,7 @@ static int find_free_entries(uint32_t dir, uint32_t count, uint32_t *first) {
     uint32_t run = 0;
     for (uint32_t i = 0; run < count; ) {
         int result = read_entry(dir, i, raw);
-        if (result < 0) return FS_IO_ERROR;
+        if (result < 0) return ERR_IO;
         if (result > 0) {
             result = grow_dir(dir);
             if (result != FS_OK) return result;
@@ -454,7 +454,7 @@ static int fat_create(const char *path, int directory) {
     uint32_t dir, first, cluster = 0;
 
     const char *name = path_split(path, parent);
-    if (!allowed_name(name)) return FS_BAD_NAME;
+    if (!allowed_name(name)) return ERR_BAD_NAME;
     int result = find_dir(parent, &dir);
     if (result != FS_OK) return result;
 
@@ -482,7 +482,7 @@ static int fat_create(const char *path, int directory) {
         put16(dot + ENT_CLUSTER, dir);            /* 0 means the root */
         if (failed || write_entry(cluster, 1, dot) < 0 || fat_sync() < 0) {
             free_chain(cluster);
-            return FS_IO_ERROR;
+            return ERR_IO;
         }
     }
 
@@ -499,23 +499,23 @@ static int fat_create(const char *path, int directory) {
             uint32_t at = (part - 1) * LFN_CHARS + k;
             put16(raw + lfn_offsets[k], at < len ? (uint8_t)name[at] : at == len ? 0 : 0xFFFF);
         }
-        if (write_entry(dir, first + i, raw) < 0) return FS_IO_ERROR;
+        if (write_entry(dir, first + i, raw) < 0) return ERR_IO;
     }
-    if (write_entry(dir, first + parts, main_entry) < 0) return FS_IO_ERROR;
-    return ata_flush() < 0 ? FS_IO_ERROR : FS_OK;
+    if (write_entry(dir, first + parts, main_entry) < 0) return ERR_IO;
+    return ata_flush() < 0 ? ERR_IO : FS_OK;
 }
 
 /* --------------------------------------------------------------------------
  * The other backend operations
  * -------------------------------------------------------------------------- */
-static void fill_info(const found_t *f, fs_info_t *info) {
+static void fill_info(const found_t *f, file_info_t *info) {
     strncpy(info->name, f->name, sizeof(info->name) - 1);
     info->name[sizeof(info->name) - 1] = '\0';
     info->is_dir = is_dir(f);
     info->size   = info->is_dir ? 0 : (int)get32(f->raw + ENT_SIZE);
 }
 
-static int fat_stat(const char *path, fs_info_t *info) {
+static int fat_stat(const char *path, file_info_t *info) {
     found_t f;
     int result = find(path, &f);
     if (result == FS_OK) fill_info(&f, info);
@@ -535,7 +535,7 @@ static int fat_read(const char *path, uint32_t offset, void *buf, uint32_t len) 
     uint32_t cluster = start_cluster(&f);
     uint32_t left = len;
     for (; left > 0; ) {
-        if (!valid_cluster(cluster)) return FS_IO_ERROR;
+        if (!valid_cluster(cluster)) return ERR_IO;
         if (offset >= cluster_bytes) {
             offset -= cluster_bytes;
         } else {
@@ -548,11 +548,11 @@ static int fat_read(const char *path, uint32_t offset, void *buf, uint32_t len) 
                 if (within == 0 && left >= SECTOR_SIZE) {
                     uint32_t room  = (cluster_bytes - offset) / SECTOR_SIZE;
                     uint32_t count = left / SECTOR_SIZE < room ? left / SECTOR_SIZE : room;
-                    if (ata_read(lba, count, out) < 0) return FS_IO_ERROR;
+                    if (ata_read(lba, count, out) < 0) return ERR_IO;
                     n = count * SECTOR_SIZE;
                 } else {
                     uint8_t sector[SECTOR_SIZE];
-                    if (ata_read(lba, 1, sector) < 0) return FS_IO_ERROR;
+                    if (ata_read(lba, 1, sector) < 0) return ERR_IO;
                     n = SECTOR_SIZE - within < left ? SECTOR_SIZE - within : left;
                     memcpy(out, sector + within, n);
                 }
@@ -563,7 +563,7 @@ static int fat_read(const char *path, uint32_t offset, void *buf, uint32_t len) 
             offset = 0;
         }
         int next = fat_get(cluster);
-        if (next < 0) return FS_IO_ERROR;
+        if (next < 0) return ERR_IO;
         cluster = (uint32_t)next;
     }
     return (int)len;
@@ -601,16 +601,16 @@ static int fat_write(const char *path, const void *data, uint32_t len) {
         if (result != FS_OK) return result;
         if (write_chain(chain, data, len) < 0 || fat_sync() < 0) {
             free_chain(chain);
-            return FS_IO_ERROR;
+            return ERR_IO;
         }
     }
     uint32_t old = start_cluster(&f);
     put16(f.raw + ENT_CLUSTER, chain);
     put32(f.raw + ENT_SIZE, len);
     set_time(f.raw);
-    if (write_entry(f.dir, f.index, f.raw) < 0) return FS_IO_ERROR;
+    if (write_entry(f.dir, f.index, f.raw) < 0) return ERR_IO;
     result = free_chain(old);
-    if (ata_flush() < 0) return FS_IO_ERROR;
+    if (ata_flush() < 0) return ERR_IO;
     return result;
 }
 
@@ -625,20 +625,20 @@ static int fat_remove(const char *path) {
 
     if (is_dir(&f)) {
         uint32_t index = 0;
-        if (!valid_cluster(start_cluster(&f))) return FS_IO_ERROR;
+        if (!valid_cluster(start_cluster(&f))) return ERR_IO;
         while ((result = next_file(start_cluster(&f), &index, &child)) == 0) {
-            if (!is_dot_entry(&child)) return FS_NOT_EMPTY;
+            if (!is_dot_entry(&child)) return ERR_NOT_EMPTY;
         }
-        if (result < 0) return FS_IO_ERROR;
+        if (result < 0) return ERR_IO;
     }
     for (uint32_t i = f.first; i <= f.index; i++) {
         uint8_t raw[ENTRY_SIZE];
-        if (read_entry(f.dir, i, raw) != 0) return FS_IO_ERROR;
+        if (read_entry(f.dir, i, raw) != 0) return ERR_IO;
         raw[0] = NAME_FREE;
-        if (write_entry(f.dir, i, raw) < 0) return FS_IO_ERROR;
+        if (write_entry(f.dir, i, raw) < 0) return ERR_IO;
     }
     result = free_chain(start_cluster(&f));
-    if (ata_flush() < 0) return FS_IO_ERROR;
+    if (ata_flush() < 0) return ERR_IO;
     return result;
 }
 
@@ -649,11 +649,11 @@ static int fat_list(const char *path, fs_visit_t visit, void *ctx) {
     if (result != FS_OK) return result;
     while ((result = next_file(dir, &index, &f)) == 0) {
         if (is_dot_entry(&f)) continue;
-        fs_info_t info;
+        file_info_t info;
         fill_info(&f, &info);
         visit(&info, ctx);
     }
-    return result < 0 ? FS_IO_ERROR : FS_OK;
+    return result < 0 ? ERR_IO : FS_OK;
 }
 
 static void fat_space(uint32_t *total_kb, uint32_t *free_kb) {

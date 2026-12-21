@@ -1,55 +1,22 @@
 /* ============================================================================
- * kernel/editor.c — MiniEdit Text Editor
+ * user/edit.c — MiniEdit, a full-screen text editor: edit [filename]
  *
- * Purpose  : A lightweight, interactive, full-screen text editor for MiniOS.
- *            Launched by the shell command 'edit [filename]'.
+ * The whole file is kept in one buffer, which grows as needed, and is written
+ * back in one go on ESC.
  *
- * Design overview:
- *   The editor keeps the entire file content in a single in-memory buffer
- *   while the user types.  On ESC the buffer is flushed to the filesystem
- *   in one write.  The buffer grows as needed, so the file size is only
- *   limited by free memory.
- *
- *   The implementation is split into small, single-purpose functions so that
- *   each piece of behaviour is easy to read, test, and change independently:
- *
- *     load_file_or_create()      — fill the buffer from disk (or start fresh)
- *     draw_editor_header()       — render the top status/hint bar
- *     draw_editor_divider()      — render the separator line
- *     advance()                  — screen position after one character
- *     locate()                   — screen position of a buffer index
- *     index_at()                 — buffer index of a screen position
- *     render()                   — redraw the text, status row and cursor
- *     insert_char()              — insert a character at the cursor
- *     handle_backspace_key()     — erase the character before the cursor
- *     move_vertical()            — move the cursor up or down one row
- *     save()                     — write buffer to disk, print outcome
- *     run_editor_input_loop()    — block on keyboard until ESC is pressed
- *     editor_open()              — public entry point (called by shell)
- *
- * Key bindings:
+ * Keys:
  *   Any printable character  — insert at the cursor
  *   Arrow keys               — move the cursor
- *   Backspace  (ASCII  8)    — delete the character before the cursor
- *   Enter      (ASCII 13/10) — insert a newline
- *   ESC        (ASCII 27)    — save file and exit editor
+ *   Backspace                — delete the character before the cursor
+ *   Enter                    — insert a newline
+ *   ESC                      — save file and exit editor
  * ============================================================================ */
 
-#include "../include/editor.h"
-#include "../include/filesystem.h"
-#include "../include/keyboard.h"
-#include "../include/memory.h"
-#include "../include/screen.h"
+#include "lib.h"
 
 /* --------------------------------------------------------------------------
  * Internal constants
  * -------------------------------------------------------------------------- */
-
-/* ASCII control codes used by the editor */
-#define KEY_ESC            27
-#define KEY_BACKSPACE       8
-#define KEY_CARRIAGE_RETURN '\r'
-#define KEY_NEWLINE         '\n'
 
 /* Width of the divider line (matches the 80-column VGA text mode width) */
 #define EDITOR_DIVIDER_WIDTH 80
@@ -62,8 +29,7 @@
  * cursor is the index the next character is inserted at (0..edit_buffer_len).
  * text_top is the first screen row used for text, first_row the first text
  * row currently shown there (non-zero once the text is taller than the screen).
- * All are reset at the start of every editor_open() call.
- * -------------------------------------------------------------------------- */
+  * -------------------------------------------------------------------------- */
 static char *edit_buffer    = 0;
 static int  edit_buffer_len = 0;
 static int  edit_capacity   = 0;   /* size of edit_buffer */
@@ -73,7 +39,7 @@ static int  text_top  = 0;
 static int  first_row = 0;
 
 /* The last screen row shows the cursor position and file size */
-#define STATUS_ROW (TERMINAL_ROWS - 1)
+#define STATUS_ROW (SCREEN_ROWS - 1)
 
 /* --------------------------------------------------------------------------
  * draw_editor_header
@@ -86,12 +52,12 @@ static int  first_row = 0;
  * -------------------------------------------------------------------------- */
 static void draw_editor_header(const char *filename)
 {
-    terminal_setcolor(COLOR_BLACK, COLOR_LIGHT_CYAN);
-    terminal_writestring(" MiniEdit  |  ");
-    terminal_writestring(filename);
-    terminal_writestring("  |  [ESC] Save & Quit   [ARROWS] Move ");
-    terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-    terminal_putchar('\n');
+    set_color(COLOR_BLACK, COLOR_LIGHT_CYAN);
+    print(" MiniEdit  |  ");
+    print(filename);
+    print("  |  [ESC] Save & Quit   [ARROWS] Move ");
+    set_color(COLOR_WHITE, COLOR_BLACK);
+    print_char('\n');
 }
 
 /* --------------------------------------------------------------------------
@@ -103,23 +69,23 @@ static void draw_editor_header(const char *filename)
  * -------------------------------------------------------------------------- */
 static void draw_editor_divider(void)
 {
-    terminal_setcolor(COLOR_DARK_GREY, COLOR_BLACK);
+    set_color(COLOR_DARK_GREY, COLOR_BLACK);
     for (int i = 0; i < EDITOR_DIVIDER_WIDTH; i++) {
-        terminal_putchar('-');
+        print_char('-');
     }
-    terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-    terminal_putchar('\n');
+    set_color(COLOR_WHITE, COLOR_BLACK);
+    print_char('\n');
 }
 
 /* --------------------------------------------------------------------------
  * advance / locate / index_at
  *
  * Convert between buffer indexes and text positions. A text row ends at a
- * newline or after TERMINAL_COLS characters, whichever comes first.
+ * newline or after SCREEN_COLS characters, whichever comes first.
  * -------------------------------------------------------------------------- */
 static void advance(char c, int *row, int *col)
 {
-    if (c == '\n' || ++(*col) >= TERMINAL_COLS) {
+    if (c == '\n' || ++(*col) >= SCREEN_COLS) {
         (*row)++;
         *col = 0;
     }
@@ -147,38 +113,41 @@ static int index_at(int row, int col)
 }
 
 /* --------------------------------------------------------------------------
+ * put_row
+ *
+ * Puts `length` characters on a screen row and clears the rest of it.
+ * -------------------------------------------------------------------------- */
+static void put_row(int row, char *line, int length)
+{
+    while (length < SCREEN_COLS) line[length++] = ' ';
+    put_at(row, 0, line, SCREEN_COLS);
+}
+
+/* --------------------------------------------------------------------------
  * draw_status
  *
  * Shows the cursor position and file size on the last screen row. The row
  * turns red when there is no memory left for more text.
  * -------------------------------------------------------------------------- */
-static int put_text(int col, const char *s)
-{
-    while (*s) terminal_putat(STATUS_ROW, col++, *s++);
-    return col;
-}
-
-static int put_number(int col, int n)
-{
-    char digits[16];
-    itoa(n, digits, 10);
-    return put_text(col, digits);
-}
-
 static void draw_status(int row, int col)
 {
-    int x = 0;
+    char line[SCREEN_COLS + 1];
+    char number[16];
 
-    terminal_setcolor(out_of_memory ? COLOR_LIGHT_RED : COLOR_DARK_GREY, COLOR_BLACK);
-    x = put_text(x, " Row ");
-    x = put_number(x, row + 1);
-    x = put_text(x, ", Col ");
-    x = put_number(x, col + 1);
-    x = put_text(x, "  |  ");
-    x = put_number(x, edit_buffer_len);
-    x = put_text(x, out_of_memory ? " bytes - OUT OF MEMORY" : " bytes");
-    while (x < TERMINAL_COLS) terminal_putat(STATUS_ROW, x++, ' ');
-    terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
+    strcpy(line, " Row ");
+    itoa(row + 1, number, 10);
+    strcat(line, number);
+    strcat(line, ", Col ");
+    itoa(col + 1, number, 10);
+    strcat(line, number);
+    strcat(line, "  |  ");
+    itoa(edit_buffer_len, number, 10);
+    strcat(line, number);
+    strcat(line, out_of_memory ? " bytes - OUT OF MEMORY" : " bytes");
+
+    set_color(out_of_memory ? COLOR_LIGHT_RED : COLOR_DARK_GREY, COLOR_BLACK);
+    put_row(STATUS_ROW, line, strlen(line));
+    set_color(COLOR_WHITE, COLOR_BLACK);
 }
 
 /* --------------------------------------------------------------------------
@@ -201,19 +170,20 @@ static void render(void)
         advance(edit_buffer[index++], &row, &col);
     }
     for (int r = 0; r < visible; r++) {
+        char line[SCREEN_COLS + 1];
         int c = 0;
         while (index < edit_buffer_len && row == first_row + r) {
             char ch = edit_buffer[index++];
             if (ch != '\n') {
-                terminal_putat(text_top + r, c++, (ch >= 32 && ch < 127) ? ch : ' ');
+                line[c++] = (ch >= 32 && ch < 127) ? ch : ' ';
             }
             advance(ch, &row, &col);
         }
-        while (c < TERMINAL_COLS) terminal_putat(text_top + r, c++, ' ');
+        put_row(text_top + r, line, c);
     }
 
     draw_status(cur_row, cur_col);
-    terminal_setcursor(text_top + cur_row - first_row, cur_col);
+    move_cursor(text_top + cur_row - first_row, cur_col);
 }
 
 /* --------------------------------------------------------------------------
@@ -226,13 +196,14 @@ static void render(void)
 static int load_file_or_create(const char *filename)
 {
     /* File does not exist — create it as an empty file */
-    if (fs_size(filename) < 0 && fs_create(filename) != 0) return -1;
-
-    edit_buffer = fs_load(filename, &edit_buffer_len);
-    if (!edit_buffer) {
-        terminal_printf("Error: could not read '%s'\n", filename);
+    int result = file_size(filename);
+    if (result == ERR_NOT_FOUND) result = create_file(filename);
+    if (result >= 0) result = load_file(filename, &edit_buffer);
+    if (result < 0) {
+        printf("Error: '%s': %s.\n", filename, error_text(result));
         return -1;
     }
+    edit_buffer_len = result;
     edit_capacity = edit_buffer_len + 1;
     out_of_memory = 0;
     return 0;
@@ -247,10 +218,10 @@ static int load_file_or_create(const char *filename)
 static int grow_buffer(void)
 {
     int capacity = edit_capacity * 2 + 256;
-    char *bigger = kmalloc((size_t)capacity);
+    char *bigger = malloc((size_t)capacity);
     if (!bigger) return -1;
     memcpy(bigger, edit_buffer, (size_t)edit_buffer_len + 1);
-    kfree(edit_buffer);
+    free(edit_buffer);
     edit_buffer   = bigger;
     edit_capacity = capacity;
     return 0;
@@ -307,10 +278,11 @@ static void move_vertical(int direction)
  * -------------------------------------------------------------------------- */
 static void draw_screen(const char *filename)
 {
-    terminal_clear();
+    clear_screen();
     draw_editor_header(filename);
     draw_editor_divider();
-    text_top = terminal_row();
+    int col;
+    get_cursor(&text_top, &col);
 }
 
 /* --------------------------------------------------------------------------
@@ -326,23 +298,25 @@ static int save(const char *filename)
     int old_cursor = cursor;
     cursor = edit_buffer_len;
     render();
-    for (int c = 0; c < TERMINAL_COLS; c++) terminal_putat(STATUS_ROW, c, ' ');
-    terminal_putchar('\n');
+    char empty[SCREEN_COLS];
+    put_row(STATUS_ROW, empty, 0);
+    print_char('\n');
     draw_editor_divider();
 
-    int bytes_written = fs_write(filename, edit_buffer, (size_t)edit_buffer_len);
+    int bytes_written = write_file(filename, edit_buffer, (size_t)edit_buffer_len);
     if (bytes_written >= 0) {
-        terminal_setcolor(COLOR_LIGHT_GREEN, COLOR_BLACK);
-        terminal_printf("  Saved: %s  (%d bytes)\n", filename, bytes_written);
-        terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
+        set_color(COLOR_LIGHT_GREEN, COLOR_BLACK);
+        printf("  Saved: %s  (%d bytes)\n", filename, bytes_written);
+        set_color(COLOR_WHITE, COLOR_BLACK);
         return 1;
     }
 
-    terminal_setcolor(COLOR_LIGHT_RED, COLOR_BLACK);
-    terminal_writestring("  Not saved. Q: lose the changes, any other key: go back ");
-    terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-    char key = keyboard_getchar();
-    terminal_putchar('\n');
+    set_color(COLOR_LIGHT_RED, COLOR_BLACK);
+    printf("  Not saved (%s).", error_text(bytes_written));
+    print(" Q: lose the changes, any other key: go back ");
+    set_color(COLOR_WHITE, COLOR_BLACK);
+    int key = read_key();
+    print_char('\n');
     if (key == 'q' || key == 'Q') return 1;
 
     cursor = old_cursor;
@@ -361,7 +335,8 @@ static void run_editor_input_loop(const char *filename)
 {
     while (1) {
         render();
-        char key = keyboard_getchar();
+        int key = read_key();
+        if (key < 0) break; /* started in the background */
 
         if (key == KEY_ESC) {
             if (save(filename)) break;
@@ -370,7 +345,7 @@ static void run_editor_input_loop(const char *filename)
 
         if (key == KEY_BACKSPACE) {
             handle_backspace_key();
-        } else if (key == KEY_CARRIAGE_RETURN || key == KEY_NEWLINE) {
+        } else if (key == KEY_ENTER) {
             insert_char('\n');
         } else if (key == KEY_LEFT_ARROW) {
             if (cursor > 0) cursor--;
@@ -381,45 +356,29 @@ static void run_editor_input_loop(const char *filename)
         } else if (key == KEY_DOWN_ARROW) {
             move_vertical(1);
         } else if (key >= 32 && key < 127) {
-            insert_char(key);
+            insert_char((char)key);
         }
     }
 }
 
-/* --------------------------------------------------------------------------
- * editor_open  (public — declared in include/editor.h)
- *
- * The single entry point for the MiniEdit editor.  Called by the shell
- * when the user types 'edit [filename]'.
- *
- * Steps:
- *   1. Validate the filename.
- *   2. Load the file into the buffer (or create it if it does not exist).
- *   3. Clear the screen and draw the editor UI.
- *   4. Place the cursor at the end of any existing text.
- *   5. Hand off to the input loop and wait for ESC.
- * -------------------------------------------------------------------------- */
-void editor_open(const char *filename)
+int main(int argc, char **argv)
 {
-    if (!filename || *filename == '\0') {
-        terminal_writestring("Usage: edit [filename]\n");
-        return;
+    /* File names may contain spaces: put the arguments together again */
+    char filename[256] = "";
+    for (int i = 1; i < argc; i++) {
+        if (strlen(filename) + strlen(argv[i]) + 2 > sizeof(filename)) break;
+        if (i > 1) strcat(filename, " ");
+        strcat(filename, argv[i]);
+    }
+    if (filename[0] == '\0') {
+        print("Usage: edit [filename]\n");
+        return 0;
     }
 
-    /* Step 1: Prepare the file buffer */
-    if (load_file_or_create(filename) != 0) {
-        return; /* error already printed inside load_file_or_create */
-    }
-
-    /* Step 2: Draw the editor interface */
+    if (load_file_or_create(filename) != 0) return 0;
+    hold_output(1); /* background programs would write over the text */
     draw_screen(filename);
-
-    /* Step 3: Start at the end of any existing text */
-    first_row = 0;
-    cursor    = edit_buffer_len;
-
-    /* Step 4: Run until the user presses ESC */
+    cursor = edit_buffer_len;
     run_editor_input_loop(filename);
-    kfree(edit_buffer);
-    edit_buffer = 0;
+    return 0;
 }

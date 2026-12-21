@@ -22,7 +22,7 @@ void *kmalloc(size_t size);
 /* Free a previously allocated block. */
 void kfree(void *ptr);
 
-/* Print RAM and heap usage statistics to the terminal */
-void memory_print_stats(void);
+/* Bytes handed out by kmalloc() */
+uint32_t memory_used(void);
 
 #endif /* MEMORY_H */

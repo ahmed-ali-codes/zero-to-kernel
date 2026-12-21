@@ -6,7 +6,7 @@
 
 #include "../include/memory.h"
 #include "../include/pmm.h"
-#include "../include/screen.h"
+#include "../include/terminal.h"
 
 /* --------------------------------------------------------------------------
  * Heap layout
@@ -126,8 +126,4 @@ void kfree(void *ptr) {
     }
 }
 
-void memory_print_stats(void) {
-    terminal_printf("RAM total : %u KB\n", (unsigned)pmm_ram_kb());
-    terminal_printf("RAM free  : %u KB\n", (unsigned)pmm_free_kb());
-    terminal_printf("Heap used : %u bytes\n", (unsigned)heap_used);
-}
+uint32_t memory_used(void) { return heap_used; }

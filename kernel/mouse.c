@@ -9,10 +9,7 @@
 #include "../include/mouse.h"
 #include "../include/pic.h"
 #include "../include/idt.h"
-
-/* Terminal scroll API */
-extern void terminal_scroll_up(int lines);
-extern void terminal_scroll_down(int lines);
+#include "../include/terminal.h"
 
 static void mouse_wait(uint8_t type) {
     int timeout = 100000;
@@ -70,9 +67,9 @@ static void mouse_irq_handler(registers_t *regs) {
             /* Z-axis is in the 4th byte. Positive = scroll down, negative = scroll up */
             int8_t z = (int8_t)mouse_packet[3];
             if (z > 0) {
-                terminal_scroll_down(3);
+                terminal_scroll(&boot_terminal, -3);
             } else if (z < 0) {
-                terminal_scroll_up(3);
+                terminal_scroll(&boot_terminal, 3);
             }
         }
     }

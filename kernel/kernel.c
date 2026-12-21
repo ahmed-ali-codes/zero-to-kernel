@@ -14,10 +14,10 @@
  *   6. Tasks             — the scheduler and system calls
  *   7. Timer, keyboard and mouse drivers
  *   8. Filesystem        — on the disk, or in RAM if there is none
- *   9. Shell             — enter the command loop (never returns)
+ *   9. Shell             — a program; started again whenever it ends
  * ============================================================================ */
 
-#include "../include/screen.h"
+#include "../include/terminal.h"
 #include "../include/memory.h"
 #include "../include/pmm.h"
 #include "../include/paging.h"
@@ -29,7 +29,6 @@
 #include "../include/keyboard.h"
 #include "../include/mouse.h"
 #include "../include/filesystem.h"
-#include "../include/shell.h"
 #include "../include/timer.h"
 
 /* --------------------------------------------------------------------------
@@ -68,6 +67,31 @@ static void ok(const char *name) {
 }
 
 /* --------------------------------------------------------------------------
+ * Keep a shell running and release tasks that nobody else waits for
+ * -------------------------------------------------------------------------- */
+static void run_shell(void) {
+    for (;;) {
+        int shell = program_start_shell(&boot_terminal);
+        if (shell < 0) {
+            terminal_emergency();
+            terminal_writestring("Could not start the shell. System halted.\n");
+            for (;;) __asm__ volatile ("cli; hlt");
+        }
+
+        task_result_t result;
+        int id;
+        do {
+            task_wait_for_any();
+            id = task_collect(&result);
+        } while (id != shell);
+
+        terminal_setcolor(COLOR_YELLOW, COLOR_BLACK);
+        terminal_writestring("\nStarting a new shell.\n");
+        task_sleep(500);            /* in case it keeps ending at once */
+    }
+}
+
+/* --------------------------------------------------------------------------
  * kernel_main — called from boot.asm
  *
  * Parameters passed by GRUB (from boot.asm):
@@ -76,8 +100,7 @@ static void ok(const char *name) {
  * -------------------------------------------------------------------------- */
 void kernel_main(unsigned int magic, unsigned int mbi) {
     /* 1. Screen — must be first so all subsequent prints work */
-    terminal_init();
-    terminal_clear();
+    terminal_init(&boot_terminal);
 
     /* 2. Boot banner */
     print_banner();
@@ -106,7 +129,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     paging_init();
     ok("Memory protection (paging)");
 
-    /* 6. Tasks — the shell becomes task 0 */
+    /* 6. Tasks — the running code becomes task 0 */
     task_init();
     syscall_install();
     ok("Multitasking and system calls");
@@ -125,6 +148,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
 
     /* 10. Filesystem */
     ok(fs_init());
+    if (!fs_on_disk()) program_copy_builtins();
 
     /* Boot complete */
     terminal_writestring("\n");
@@ -132,11 +156,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     terminal_writestring(" Boot complete. Type 'cmds' for available commands.\n");
     terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
 
-    /* 11. Shell — enters infinite command loop, never returns */
-    shell_run();
-
-    /* Should never reach here */
-    for (;;) {
-        __asm__ volatile ("hlt");
-    }
+    /* 11. Shell — from here on interrupts are welcome */
+    __asm__ volatile ("sti");
+    run_shell();
 }

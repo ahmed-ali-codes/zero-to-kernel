@@ -1,22 +1,15 @@
 /* ============================================================================
  * kernel/keyboard.c — PS/2 Keyboard Driver (IRQ1)
  *
- * Purpose : Handles PS/2 keyboard input using interrupt-driven I/O on IRQ1.
- *           Reads raw scan codes from port 0x60, maps them to ASCII using a
- *           US QWERTY table, and stores them in a circular ring buffer.
- *           keyboard_getchar() lets other tasks run until a char is available.
- *
- * Architecture:
- *   - keyboard_handler_internal() called by IRQ1 handler registered in IDT
- *   - Scan codes → ASCII via a lookup table
- *   - Circular 256-byte ring buffer (lock-free for single-CPU)
+ * Purpose : Turns the scan codes that arrive with IRQ1 into characters, using
+ *           a US QWERTY table, and hands them to the terminal.
  * ============================================================================ */
 
 #include "../include/keyboard.h"
-#include "../include/screen.h"
 #include "../include/idt.h"
+#include "../include/keys.h"
 #include "../include/pic.h"
-#include "../include/task.h"
+#include "../include/terminal.h"
 
 /* --------------------------------------------------------------------------
  * Keyboard I/O port
@@ -73,17 +66,6 @@ static const char scancode_map_upper[128] = {
 /* Num Lock */
 #define SCANCODE_NUMLOCK      0x45
 
-/* --------------------------------------------------------------------------
- * Ring buffer (256 bytes — power of 2 makes masking trivial)
- * -------------------------------------------------------------------------- */
-#define KB_BUF_SIZE  256
-#define KB_BUF_MASK  (KB_BUF_SIZE - 1)
-
-static volatile char kb_buf[KB_BUF_SIZE];
-static volatile int  kb_head = 0;   /* write index */
-static volatile int  kb_tail = 0;   /* read  index */
-#define kb_buf_event ((const void *)kb_buf)   /* for task_wait and task_wake */
-
 /* Keyboard state */
 static int shift_held   = 0;
 static int ctrl_held    = 0;
@@ -106,6 +88,10 @@ static void keyboard_irq_handler(registers_t *regs) {
     }
     int is_e0 = e0_mode;
     e0_mode = 0;
+
+    /* Some keys come wrapped in a made-up Shift press; ignore that one */
+    if (is_e0 && ((scancode & 0x7F) == SCANCODE_LSHIFT_DOWN ||
+                  (scancode & 0x7F) == SCANCODE_RSHIFT_DOWN)) return;
 
     /* Track modifier keys */
     if (scancode == SCANCODE_LSHIFT_DOWN || scancode == SCANCODE_RSHIFT_DOWN) {
@@ -137,65 +123,32 @@ static void keyboard_irq_handler(registers_t *regs) {
     if (scancode & 0x80) return;
 
     if (ctrl_held) {
-        if (scancode == SCANCODE_C) task_interrupt_key();
+        if (scancode == SCANCODE_C) terminal_key(&boot_terminal, KEY_INTERRUPT, 0);
         return;
     }
 
     char c = 0;
-    
-    int is_numpad_nav = (!is_e0 && !numlock_on && scancode >= 0x47 && scancode <= 0x53 && scancode != 0x4A && scancode != 0x4E);
+    int numpad = scancode >= 0x47 && scancode <= 0x53 && scancode != 0x4A && scancode != 0x4E;
 
-    /* Handle scrollback via extended keys */
-    if (is_e0 || is_numpad_nav) {
-        extern void terminal_scroll_up(int lines);
-        extern void terminal_scroll_down(int lines);
-        
-        if (scancode == 0x48) { /* Up Arrow */
-            if (shift_held) { terminal_scroll_up(1); return; }
-            c = KEY_UP_ARROW;
-        } else if (scancode == 0x50) { /* Down Arrow */
-            if (shift_held) { terminal_scroll_down(1); return; }
-            c = KEY_DOWN_ARROW;
-        } else if (scancode == 0x4B) { /* Left Arrow */
-            c = KEY_LEFT_ARROW;
-        } else if (scancode == 0x4D) { /* Right Arrow */
-            c = KEY_RIGHT_ARROW;
-        } else if (scancode == 0x49) { /* Page Up */
-            terminal_scroll_up(10);
-            return;
-        } else if (scancode == 0x51) { /* Page Down */
-            terminal_scroll_down(10);
-            return;
-        } else {
-            return; /* ignore other extended keys */
+    if (is_e0 || (numpad && !numlock_on)) {
+        switch (scancode) {
+            case 0x48: c = KEY_UP_ARROW;    break;
+            case 0x50: c = KEY_DOWN_ARROW;  break;
+            case 0x4B: c = KEY_LEFT_ARROW;  break;
+            case 0x4D: c = KEY_RIGHT_ARROW; break;
+            case 0x49: c = KEY_PAGE_UP;     break;
+            case 0x51: c = KEY_PAGE_DOWN;   break;
+            case 0x1C: c = KEY_ENTER;       break;    /* on the number pad */
+            case 0x35: c = '/';             break;
         }
     } else {
-        /* Map scancode to ASCII */
-        if (scancode < 128) {
-            /* Caps Lock only applies to letters */
-            char base = scancode_map_lower[scancode];
-            int is_letter = (base >= 'a' && base <= 'z');
-            int use_upper = shift_held ^ (is_letter && capslock_on);
-            c = use_upper ? scancode_map_upper[scancode] : scancode_map_lower[scancode];
-        } else {
-            return;
-        }
+        /* Caps Lock only applies to letters */
+        char base = scancode_map_lower[scancode];
+        int is_letter = (base >= 'a' && base <= 'z');
+        c = (shift_held ^ (is_letter && capslock_on)) ? scancode_map_upper[scancode] : base;
     }
-
-    if (c == 0) return;  /* unmapped */
-
-    /* Store in ring buffer (drop if full) */
-    int next_head = (kb_head + 1) & KB_BUF_MASK;
-    if (next_head != kb_tail) {
-        kb_buf[kb_head] = c;
-        kb_head = next_head;
-        task_wake(kb_buf_event);
-    }
+    if (c) terminal_key(&boot_terminal, c, shift_held ? MOD_SHIFT : 0);
 }
-
-/* --------------------------------------------------------------------------
- * Public API
- * -------------------------------------------------------------------------- */
 
 void keyboard_install(void) {
     /* Flush the keyboard buffer in case there are unread keys from GRUB */
@@ -205,46 +158,4 @@ void keyboard_install(void) {
 
     idt_set_handler(33, keyboard_irq_handler);  /* IRQ1 = vector 33 */
     pic_unmask_irq(1);
-}
-
-void keyboard_handler_internal(void) {
-    /* Provided for external calls if needed — IRQ path handles it */
-}
-
-char keyboard_getchar(void) {
-    char c = 0;
-    __asm__ volatile ("cli");       /* so no key arrives before task_wait */
-    while (kb_head == kb_tail && !task_is_killed()) task_wait(kb_buf_event);
-    if (kb_head != kb_tail) {
-        c = kb_buf[kb_tail];
-        kb_tail = (kb_tail + 1) & KB_BUF_MASK;
-    }
-    __asm__ volatile ("sti");
-    return c;
-}
-
-int keyboard_readline(char *buf, size_t len) {
-    size_t i = 0;
-
-    while (i < len - 1) {
-        char c = keyboard_getchar();
-
-        if (c == '\n' || c == '\r') {
-            terminal_putchar('\n');
-            break;
-        }
-        if (c == 8 /* backspace */) {
-            if (i > 0) {
-                i--;
-                terminal_putchar(8);   /* screen.c handles backspace */
-            }
-            continue;
-        }
-        if (c < 32) continue;             /* arrow keys, ESC, tab */
-        buf[i++] = c;
-        terminal_putchar(c);
-    }
-
-    buf[i] = '\0';
-    return (int)i;
 }

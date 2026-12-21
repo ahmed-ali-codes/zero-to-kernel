@@ -35,22 +35,22 @@ static const char *child_name(const node_t *n, const char *dir) {
     return strchr(name, '/') ? 0 : name;
 }
 
-static void fill_info(const node_t *n, fs_info_t *info) {
+static void fill_info(const node_t *n, file_info_t *info) {
     strcpy(info->name, strrchr(n->path, '/') + 1);
     info->size   = (int)n->size;
     info->is_dir = n->is_dir;
 }
 
-static int ram_stat(const char *path, fs_info_t *info) {
+static int ram_stat(const char *path, file_info_t *info) {
     node_t *n = find(path);
-    if (!n) return FS_NOT_FOUND;
+    if (!n) return ERR_NOT_FOUND;
     fill_info(n, info);
     return FS_OK;
 }
 
 static int ram_create(const char *path, int is_dir) {
     node_t *n = kmalloc(sizeof(*n));
-    if (!n) return FS_NO_SPACE;
+    if (!n) return ERR_NO_SPACE;
     memset(n, 0, sizeof(*n));
     strcpy(n->path, path);
     n->is_dir = is_dir;
@@ -61,7 +61,7 @@ static int ram_create(const char *path, int is_dir) {
 
 static int ram_read(const char *path, uint32_t offset, void *buf, uint32_t len) {
     node_t *n = find(path);
-    if (!n) return FS_NOT_FOUND;
+    if (!n) return ERR_NOT_FOUND;
     if (offset >= n->size) return 0;
     if (len > n->size - offset) len = n->size - offset;
     memcpy(buf, n->data + offset, len);
@@ -70,11 +70,11 @@ static int ram_read(const char *path, uint32_t offset, void *buf, uint32_t len) 
 
 static int ram_write(const char *path, const void *data, uint32_t len) {
     node_t *n = find(path);
-    if (!n) return FS_NOT_FOUND;
+    if (!n) return ERR_NOT_FOUND;
     char *copy = 0;
     if (len > 0) {
         copy = kmalloc(len);
-        if (!copy) return FS_NO_SPACE;
+        if (!copy) return ERR_NO_SPACE;
         memcpy(copy, data, len);
     }
     kfree(n->data);
@@ -85,10 +85,10 @@ static int ram_write(const char *path, const void *data, uint32_t len) {
 
 static int ram_remove(const char *path) {
     node_t *n = find(path);
-    if (!n) return FS_NOT_FOUND;
+    if (!n) return ERR_NOT_FOUND;
     if (n->is_dir) {
         for (node_t *c = nodes; c; c = c->next) {
-            if (child_name(c, path)) return FS_NOT_EMPTY;
+            if (child_name(c, path)) return ERR_NOT_EMPTY;
         }
     }
     node_t **link = &nodes;
@@ -102,7 +102,7 @@ static int ram_remove(const char *path) {
 static int ram_list(const char *dir, fs_visit_t visit, void *ctx) {
     for (node_t *n = nodes; n; n = n->next) {
         if (child_name(n, dir)) {
-            fs_info_t info;
+            file_info_t info;
             fill_info(n, &info);
             visit(&info, ctx);
         }

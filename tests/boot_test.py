@@ -10,6 +10,7 @@ and without a disk. One starts [kernel] without GRUB and so in text mode.
 """
 
 import array
+import base64
 import concurrent.futures
 import datetime
 import os
@@ -22,6 +23,7 @@ import tempfile
 import threading
 import time
 import wave
+import zlib
 
 BOOT_TIMEOUT = 60
 REPLY_TIMEOUT = 20
@@ -32,7 +34,29 @@ INSTALL = os.path.join(TOOLS, "install_programs.sh")
 CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
 BLUE, GREY, RED = (0x2F, 0x6F, 0xDE), (0x5A, 0x64, 0x72), (0xD6, 0x45, 0x41)
 BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Notepad": (190, 752),
-           "Clock": (260, 752), "Snake": (322, 752)}
+           "Clock": (260, 752), "Snake": (322, 752), "Settings": (396, 752)}
+FIRST_WINDOW = (500, 752)                        # its button in the taskbar
+
+# 64 x 48 pixels, red on the left and blue on the right
+NORMAL_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwz"
+    "Oko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09P"
+    "T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAwAEADASIAAhEBAxEB/8QA"
+    "FgABAQEAAAAAAAAAAAAAAAAAAAQF/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/EABcBAQEBAQAAAAAAAAAA"
+    "AAAAAAAHBQb/xAAUEQEAAAAAAAAAAAAAAAAAAAAA/9oADAMBAAIRAxEAPwDJAZbtAAEAChJ4AAvAT1Qw"
+    "AEAChJ4AAvAT1QwAEAChJ4AA/9k=")
+PROGRESSIVE_JPEG = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwz"
+    "Oko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09P"
+    "T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wgARCAAwAEADASIAAhEBAxEB/8QA"
+    "FQABAQAAAAAAAAAAAAAAAAAAAAT/xAAXAQEBAQEAAAAAAAAAAAAAAAAABgQF/9oADAMBAAIQAxAAAAGQ"
+    "Ze0BOKGdAoE9RATihnQKBPUQE4oZ0D//xAAUEAEAAAAAAAAAAAAAAAAAAABQ/9oACAEBAAEFAkP/xAAU"
+    "EQEAAAAAAAAAAAAAAAAAAAAw/9oACAEDAQE/AU//xAAUEQEAAAAAAAAAAAAAAAAAAAAw/9oACAECAQE/"
+    "AU//xAAUEAEAAAAAAAAAAAAAAAAAAABQ/9oACAEBAAY/AkP/xAAUEAEAAAAAAAAAAAAAAAAAAABQ/9oA"
+    "CAEBAAE/IUP/2gAMAwEAAgADAAAAEAAPfQAPfQAPff/EABQRAQAAAAAAAAAAAAAAAAAAADD/2gAIAQMB"
+    "AT8QT//EABQRAQAAAAAAAAAAAAAAAAAAADD/2gAIAQIBAT8QT//EABQQAQAAAAAAAAAAAAAAAAAAAFD/"
+    "2gAIAQEAAT8QQ//Z")
+
 BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 
 KEYS = {
@@ -233,12 +257,14 @@ def test_editor_cursor(vm):
     expect(vm.run("see e.txt"), "\nhello\nen\n")
 
 
-def test_date(vm):
+def test_date(vm, minutes=0, zone="UTC"):
     text = vm.run("date")
+    expect(text, zone + "\n")
     match = re.search(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d", text)
     assert match, "no date in:\n" + text
     shown = datetime.datetime.strptime(match.group(), "%Y-%m-%d %H:%M:%S")
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    now += datetime.timedelta(minutes=minutes)
     assert abs((now - shown).total_seconds()) < 60, "wrong time: " + text
 
 
@@ -386,9 +412,9 @@ def test_resize(vm):
     vm.key("esc")
     vm.wait_for(re.escape(PROMPT))
 
-    vm.click(400, 752)                              # its button in the taskbar
+    vm.click(*FIRST_WINDOW)                              # its button in the taskbar
     vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
-    vm.click(400, 752)
+    vm.click(*FIRST_WINDOW)
     vm.wait_for_color((500, 30), BLUE)
     vm.click(662, 36)                               # its own button
     vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
@@ -401,7 +427,7 @@ def test_resize(vm):
     vm.wait_for_color((432, 133), face)
     vm.key("alt-f4")
     vm.wait_for_color((432, 133), vm.colors((20, 133))[0])
-    vm.click(400, 752)
+    vm.click(*FIRST_WINDOW)
 
 
 def test_copy_and_paste(vm):
@@ -504,17 +530,94 @@ def test_no_sound_card(vm):
     expect(vm.run("play"), "play: no sound card.")
 
 
+def test_settings(vm):
+    """The window starts at (68, 76)."""
+    boot(vm)
+    vm.click(*BUTTONS["Settings"])
+    vm.wait_for_color((300, 60), BLUE)
+    vm.click(512, 194)                              # time zone: one step ahead
+    vm.click(68 + 40, 76 + 280)                     # the first window colour
+    for _ in range(3):
+        vm.key("right")                             # to the 4th
+    vm.wait_for_color((300, 60), (0xB8, 0x62, 0x1B))
+    vm.click(68 + 40 + 7 * 52, 76 + 200)            # black desktop
+    vm.wait_for_color((900, 300), (0, 0, 0))
+    vm.key("alt-f4")
+    test_date(vm, 60, "UTC+1")
+    expect(vm.run("see /settings.txt"),
+           "volume 70\ntimezone 60\nbackground 000000 000000\nwindows B8621B\n")
+
+
+def test_settings_are_kept(vm):
+    boot(vm)
+    vm.wait_for_color((500, 30), (0xB8, 0x62, 0x1B))
+    vm.wait_for_color((900, 300), (0, 0, 0))
+    test_date(vm, 60, "UTC+1")
+    vm.type("write /settings.txt\ntimezone 9999\n")    # nonsense is left out
+    vm.wait_for("bytes")
+
+
+def test_bad_settings(vm):
+    boot(vm)
+    vm.wait_for_color((500, 30), BLUE)
+    test_date(vm)
+
+
+def make_png(path, left, right):
+    """64 x 48 pixels in two colours."""
+    def chunk(kind, data):
+        return (struct.pack(">I", len(data)) + kind + data +
+                struct.pack(">I", zlib.crc32(kind + data)))
+    rows = (b"\0" + bytes(left) * 32 + bytes(right) * 32) * 48
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" +
+                chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 48, 8, 2, 0, 0, 0)) +
+                chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def test_pictures(vm):
+    """The window starts at (68, 76), the middle of the picture is at (388, 321)."""
+    def wait_for_picture(left, right):
+        for point, wanted in ((376, 321), left), ((400, 321), right):
+            deadline = time.time() + REPLY_TIMEOUT
+            while True:
+                color = vm.colors(point)[0]
+                if all(abs(a - b) < 12 for a, b in zip(color, wanted)):
+                    break
+                assert time.time() < deadline, "%s at %s, not %s" % (color, point, wanted)
+
+    red, blue = (220, 40, 30), (30, 60, 210)
+    boot(vm)
+    vm.type("pictures one.png &\n")
+    vm.wait_for("started")
+    wait_for_picture((10, 200, 30), (250, 240, 20))
+    vm.key("right")                                 # broken.jpg is before one.png
+    wait_for_picture(red, blue)                     # three.jpg
+    vm.key("right")
+    vm.key("r")                                     # two.jpeg, red on top now
+    vm.wait_for_color((388, 270), (0x15, 0x19, 0x1F))
+    time.sleep(1)
+    top, bottom = vm.colors((388, 305), (388, 337))
+    assert top[0] > 200 and bottom[2] > 190, "not turned: %s, %s" % (top, bottom)
+    vm.key("right")
+    time.sleep(1)                                   # the broken one: only a message
+    assert vm.colors((388, 200)) == [(0x15, 0x19, 0x1F)]
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 30), BLUE)
+    expect(vm.run("pictures nothing.png"), "not found")
+
+
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
-    for name in ("Files", "Notepad", "Clock", "Snake"):
+    for name in ("Files", "Notepad", "Clock", "Snake", "Settings"):
         vm.click(*BUTTONS[name])
         time.sleep(1)
-    vm.click(400, 752)                              # back to the terminal
+    vm.click(*FIRST_WINDOW)                              # back to the terminal
     text = vm.run("tasks")
-    for name in ("files", "notepad", "clock", "snake"):
+    for name in ("files", "notepad", "clock", "snake", "settings"):
         expect(text, name)
-    for _ in range(4):
+    for _ in range(5):
         vm.key("alt-tab")
         vm.key("alt-f4")
         time.sleep(0.5)
@@ -537,8 +640,8 @@ def test_files_app(vm):
     time.sleep(1)
     vm.key("backspace")                             # up, to /
     # "New folder". Each window opens a bit further down and to the right than the
-    # last one, but this is the seventh, so it starts at the top again.
-    vm.click(142, 66)
+    # last one, but the seventh starts at the top again. This is the eighth.
+    vm.click(170, 94)
     vm.type("made here\n")
     time.sleep(0.5)
     vm.key("alt-f4")
@@ -618,6 +721,10 @@ TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
 DESKTOP_TESTS = [test_windows, test_apps, test_files_app, test_crashing_window,
                  test_power_off]
 RESIZE_TESTS = [test_resize, test_power_off]
+SETTINGS_TESTS = [test_settings, test_power_off]
+SETTINGS_KEPT_TESTS = [test_settings_are_kept, test_power_off]
+BAD_SETTINGS_TESTS = [test_bad_settings, test_power_off]
+PICTURE_TESTS = [test_pictures, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
@@ -709,13 +816,32 @@ def main():
             return machine("sound", [test_sound], disk=disk,
                            sound=os.path.join(workdir, "sound.wav"))
 
+        def settings():
+            disk = new_disk(workdir, "settings.img", programs)
+            return (machine("settings", SETTINGS_TESTS, disk=disk) and
+                    machine("settings-kept", SETTINGS_KEPT_TESTS, disk=disk) and
+                    machine("settings-bad", BAD_SETTINGS_TESTS, disk=disk))
+
+        def pictures():
+            disk = new_disk(workdir, "pictures.img", programs)
+            linux("mmd", "-i", disk, "::/root")
+            path = os.path.join(workdir, "picture")
+            make_png(path, (10, 200, 30), (250, 240, 20))
+            linux("mcopy", "-i", disk, path, "::/root/one.png")
+            for name, data in (("three.jpg", NORMAL_JPEG), ("two.jpeg", PROGRESSIVE_JPEG),
+                               ("broken.jpg", NORMAL_JPEG[:300])):
+                with open(path, "wb") as f:
+                    f.write(data)
+                linux("mcopy", "-i", disk, path, "::/root/" + name)
+            return machine("pictures", PICTURE_TESTS, disk=disk)
+
         def text_mode():
             return machine("text", TEXT_TESTS, kernel=kernel)
 
         def little_ram():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
-        groups = [desktop, resize, copy, sound, files, ram, run_programs, tasks,
+        groups = [desktop, resize, copy, sound, settings, pictures, files, ram, run_programs, tasks,
                   no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))

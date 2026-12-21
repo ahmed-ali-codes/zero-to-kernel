@@ -1,12 +1,15 @@
 /* ============================================================================
  * kernel/gdt.c — Global Descriptor Table
  *
- * Purpose : Sets up the x86 GDT with three descriptors:
+ * Purpose : Sets up the x86 GDT with six descriptors:
  *             0: Null descriptor (required by CPU spec)
  *             1: Kernel Code segment (ring 0, execute/read)
  *             2: Kernel Data segment (ring 0, read/write)
+ *             3: User Code segment   (ring 3, execute/read)
+ *             4: User Data segment   (ring 3, read/write)
+ *             5: Task State Segment  (kernel stack for interrupts)
  *
- *           Both code and data segments span the full 4 GiB address space
+ *           All code and data segments span the full 4 GiB address space
  *           (flat memory model). gdt_flush() is implemented in interrupts.asm.
  * ============================================================================ */
 
@@ -14,12 +17,21 @@
 #include "../include/memory.h"  /* memset */
 
 /* --------------------------------------------------------------------------
- * GDT storage (3 entries)
+ * GDT storage
  * -------------------------------------------------------------------------- */
-#define GDT_NUM_ENTRIES  3
+#define GDT_NUM_ENTRIES  6
 
 static gdt_entry_t gdt_entries[GDT_NUM_ENTRIES];
 static gdt_ptr_t   gdt_ptr;
+
+/* Only the kernel stack fields are used; task.c does the switching itself */
+static struct {
+    uint32_t previous, esp0, ss0;
+    uint32_t unused[22];
+    uint16_t trap, io_map;
+} tss;
+
+extern void tss_flush(void);   /* interrupts.asm */
 
 /* --------------------------------------------------------------------------
  * Internal helper — fill a GDT entry
@@ -54,5 +66,21 @@ void gdt_install(void) {
      *    Gran =0xCF */
     gdt_set_gate(2, 0, 0xFFFFFFFF, 0x92, 0xCF);
 
+    /* 3 and 4: the same for programs (access 0xFA / 0xF2 = ring 3) */
+    gdt_set_gate(3, 0, 0xFFFFFFFF, 0xFA, 0xCF);
+    gdt_set_gate(4, 0, 0xFFFFFFFF, 0xF2, 0xCF);
+
+    /* 5: Task State Segment. An I/O map outside the segment means programs
+     *    may not use any I/O port. */
+    memset(&tss, 0, sizeof(tss));
+    tss.ss0    = GDT_KERNEL_DATA_SEG;
+    tss.io_map = sizeof(tss);
+    gdt_set_gate(5, (uint32_t)&tss, sizeof(tss) - 1, 0x89, 0x00);
+
     gdt_flush((uint32_t)&gdt_ptr);
+    tss_flush();
+}
+
+void gdt_set_kernel_stack(uint32_t top) {
+    tss.esp0 = top;
 }

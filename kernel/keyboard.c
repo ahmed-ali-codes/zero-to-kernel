@@ -4,7 +4,7 @@
  * Purpose : Handles PS/2 keyboard input using interrupt-driven I/O on IRQ1.
  *           Reads raw scan codes from port 0x60, maps them to ASCII using a
  *           US QWERTY table, and stores them in a circular ring buffer.
- *           keyboard_getchar() blocks (spinning) until a char is available.
+ *           keyboard_getchar() lets other tasks run until a char is available.
  *
  * Architecture:
  *   - keyboard_handler_internal() called by IRQ1 handler registered in IDT
@@ -16,6 +16,7 @@
 #include "../include/screen.h"
 #include "../include/idt.h"
 #include "../include/pic.h"
+#include "../include/task.h"
 
 /* --------------------------------------------------------------------------
  * Keyboard I/O port
@@ -61,6 +62,11 @@ static const char scancode_map_upper[128] = {
 #define SCANCODE_LSHIFT_UP    0xAA
 #define SCANCODE_RSHIFT_UP    0xB6
 
+/* Ctrl (the right one has the same codes after an 0xE0 byte) */
+#define SCANCODE_CTRL_DOWN    0x1D
+#define SCANCODE_CTRL_UP      0x9D
+#define SCANCODE_C            0x2E
+
 /* Caps Lock */
 #define SCANCODE_CAPSLOCK     0x3A
 
@@ -76,9 +82,11 @@ static const char scancode_map_upper[128] = {
 static volatile char kb_buf[KB_BUF_SIZE];
 static volatile int  kb_head = 0;   /* write index */
 static volatile int  kb_tail = 0;   /* read  index */
+#define kb_buf_event ((const void *)kb_buf)   /* for task_wait and task_wake */
 
 /* Keyboard state */
 static int shift_held   = 0;
+static int ctrl_held    = 0;
 static int capslock_on  = 0;
 static int numlock_on   = 0;
 
@@ -108,6 +116,14 @@ static void keyboard_irq_handler(registers_t *regs) {
         shift_held = 0;
         return;
     }
+    if (scancode == SCANCODE_CTRL_DOWN) {
+        ctrl_held = 1;
+        return;
+    }
+    if (scancode == SCANCODE_CTRL_UP) {
+        ctrl_held = 0;
+        return;
+    }
     if (scancode == SCANCODE_CAPSLOCK) {
         capslock_on = !capslock_on;
         return;
@@ -119,6 +135,11 @@ static void keyboard_irq_handler(registers_t *regs) {
 
     /* Ignore key-release events (bit 7 set) */
     if (scancode & 0x80) return;
+
+    if (ctrl_held) {
+        if (scancode == SCANCODE_C) task_interrupt_key();
+        return;
+    }
 
     char c = 0;
     
@@ -168,6 +189,7 @@ static void keyboard_irq_handler(registers_t *regs) {
     if (next_head != kb_tail) {
         kb_buf[kb_head] = c;
         kb_head = next_head;
+        task_wake(kb_buf_event);
     }
 }
 
@@ -190,12 +212,14 @@ void keyboard_handler_internal(void) {
 }
 
 char keyboard_getchar(void) {
-    /* Spin-wait until a character is available */
-    while (kb_head == kb_tail) {
-        __asm__ volatile ("hlt");   /* halt until next interrupt */
+    char c = 0;
+    __asm__ volatile ("cli");       /* so no key arrives before task_wait */
+    while (kb_head == kb_tail && !task_is_killed()) task_wait(kb_buf_event);
+    if (kb_head != kb_tail) {
+        c = kb_buf[kb_tail];
+        kb_tail = (kb_tail + 1) & KB_BUF_MASK;
     }
-    char c = kb_buf[kb_tail];
-    kb_tail = (kb_tail + 1) & KB_BUF_MASK;
+    __asm__ volatile ("sti");
     return c;
 }
 
@@ -216,6 +240,7 @@ int keyboard_readline(char *buf, size_t len) {
             }
             continue;
         }
+        if (c < 32) continue;             /* arrow keys, ESC, tab */
         buf[i++] = c;
         terminal_putchar(c);
     }

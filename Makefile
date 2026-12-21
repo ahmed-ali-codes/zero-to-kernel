@@ -5,11 +5,11 @@
 #           i686-elf cross-compiler, then creates a bootable ISO with GRUB.
 #
 # Targets:
-#   make         — build iso/minios.iso
-#   make iso     — same as above
+#   make         — build iso/minios.iso and the programs in user/
+#   make iso     — only the ISO
 #   make run     — build and launch in QEMU
 #   make clean   — remove all build output (keeps the disk)
-#   make disk    — create the disk image if there is none
+#   make disk    — create the disk image if needed, update its programs
 #   make newdisk — replace the disk with an empty one (deletes your files!)
 #   make debug   — launch in QEMU with GDB stub on port 1234
 #   make test    — boot in QEMU without a window and check the shell
@@ -124,7 +124,14 @@ C_SRCS := \
     kernel/ata.c        \
     kernel/fat.c        \
     kernel/ramfs.c      \
-    kernel/filesystem.c
+    kernel/filesystem.c \
+    kernel/paging.c     \
+    kernel/task.c       \
+    kernel/syscall.c    \
+    kernel/program.c
+
+# Every user/<name>.c except the library becomes the program /bin/<name>
+PROGRAMS := $(filter-out lib,$(patsubst user/%.c,%,$(wildcard user/*.c)))
 
 # --------------------------------------------------------------------------
 # Object files
@@ -133,6 +140,9 @@ ASM_OBJS := $(patsubst %.asm,  $(BUILD_DIR)/%.o, $(ASM_SRCS))
 C_OBJS   := $(patsubst %.c,    $(BUILD_DIR)/%.o, $(C_SRCS))
 ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
 
+USER_LIB  := $(BUILD_DIR)/user/crt0.o $(BUILD_DIR)/user/lib.o
+USER_BINS := $(PROGRAMS:%=$(BUILD_DIR)/bin/%)
+
 KERNEL_ELF := $(BUILD_DIR)/kernel.elf
 KERNEL_BIN := $(BUILD_DIR)/kernel.bin
 
@@ -140,7 +150,10 @@ KERNEL_BIN := $(BUILD_DIR)/kernel.bin
 # Default target
 # --------------------------------------------------------------------------
 .PHONY: all
-all: iso
+all: iso programs
+
+.PHONY: programs
+programs: $(USER_BINS)
 
 # --------------------------------------------------------------------------
 # Build the ISO
@@ -182,6 +195,26 @@ $(BUILD_DIR)/kernel/%.o: kernel/%.c
 	@$(CC) $(CFLAGS) -c $< -o $@
 
 # --------------------------------------------------------------------------
+# Programs
+# --------------------------------------------------------------------------
+$(BUILD_DIR)/user/%.o: user/%.c
+	@mkdir -p $(dir $@)
+	@echo "  [CC]   $<"
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/user/%.o: user/%.asm
+	@mkdir -p $(dir $@)
+	@echo "  [NASM] $<"
+	@$(NASM) $(NASMFLAGS) $< -o $@
+
+$(BUILD_DIR)/bin/%: $(BUILD_DIR)/user/%.o $(USER_LIB) user/user.ld
+	@mkdir -p $(dir $@)
+	@echo "  [LD]   $@"
+	@$(LD) -T user/user.ld -melf_i386 -s -o $@ $(USER_LIB) $<
+
+.SECONDARY: $(USER_LIB) $(PROGRAMS:%=$(BUILD_DIR)/user/%.o)
+
+# --------------------------------------------------------------------------
 # Assemble ASM sources
 # --------------------------------------------------------------------------
 $(BUILD_DIR)/boot/%.o: boot/%.asm
@@ -204,7 +237,13 @@ run: iso disk
 # Hard disk image
 # --------------------------------------------------------------------------
 .PHONY: disk newdisk
-disk: | $(DISK_IMG)
+disk: $(DISK_IMG).programs
+
+# Put new versions of the programs in /bin, leaving all other files alone
+$(DISK_IMG).programs: $(USER_BINS) | $(DISK_IMG)
+	@echo "  [DISK] Copying programs to /bin..."
+	@tools/install_programs.sh $(DISK_IMG) $(USER_BINS)
+	@touch $@
 
 $(DISK_IMG):
 	@echo "  [DISK] Creating $(DISK_IMG) ($(DISK))..."
@@ -212,15 +251,19 @@ $(DISK_IMG):
 	@tools/make_disk.sh $@ $(DISK)
 
 newdisk:
-	@rm -f $(DISK_IMG)
+	@mkdir -p $(dir $(DISK_IMG))
+	@rm -f $(DISK_IMG).new
+	@tools/make_disk.sh $(DISK_IMG).new $(DISK)
+	@mv -f $(DISK_IMG).new $(DISK_IMG)
+	@rm -f $(DISK_IMG).programs
 	@$(MAKE) --no-print-directory disk
 
 # --------------------------------------------------------------------------
 # Test: boot without a window, type commands, check the replies
 # --------------------------------------------------------------------------
 .PHONY: test
-test: iso
-	@python3 tests/boot_test.py $(ISO_DIR)/minios.iso $(QEMU)
+test: iso programs
+	@python3 tests/boot_test.py $(ISO_DIR)/minios.iso $(QEMU) $(BUILD_DIR)/bin
 
 # --------------------------------------------------------------------------
 # Debug: QEMU with GDB stub
@@ -244,4 +287,4 @@ clean:
 	@echo "  [CLN]  Done."
 
 # Header dependencies written by the compiler
--include $(C_OBJS:.o=.d)
+-include $(C_OBJS:.o=.d) $(wildcard $(BUILD_DIR)/user/*.d)

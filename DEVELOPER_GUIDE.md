@@ -16,6 +16,7 @@ Welcome to the **MiniOS Developer Guide**. This document outlines how to set up 
 - **`nasm`**: Netwide Assembler for boot code and interrupt handlers.
 - **`qemu-system-i386`**: Emulator the kernel runs in.
 - **`xorriso`** and **`grub-mkrescue`**: Utilities to build bootable ISOs.
+- **`dosfstools`** and **`mtools`**: Create the disk image and copy files to it.
 
 ---
 
@@ -42,6 +43,17 @@ make clean
 - `-ffreestanding`: Indicates a standalone system where standard library headers might not exist.
 - `-fno-stack-protector`: Disables stack-smashing defenses (which rely on host OS support).
 - `-fno-pie` / `-m32`: Generates a flat 32-bit execution model (not Position-Independent).
+- `-mgeneral-regs-only`: No floating point or SSE. The kernel does not save those registers when it switches tasks, so using them ends a program.
+
+### Writing a program
+
+1. Create `user/name.c` and include `lib.h`. Start from `user/hello.c`.
+2. Run `make run`. The Makefile finds the file, builds it and copies it to `/bin`.
+3. Type `name` in MiniOS.
+
+Programs have no C library, only the functions in [user/lib.h](user/lib.h). `float` and `double` are not supported. The stack is 64 KB; use `more_memory()` for large data.
+
+To add a system call: give it a number in `include/syscall.h`, handle it in `kernel/syscall.c` and add a function to `user/lib.c`. Check every address a program passes with `paging_allowed()` before using it.
 
 ---
 
@@ -110,3 +122,4 @@ When modifying the kernel or adding drivers, adhere to these guidelines:
    void *kmalloc(size_t size);
    ```
 3. **Hardware Boundaries**: Never perform direct I/O port writes outside of wrapper interfaces (`outb`, `inb`, `io_wait` defined in [pic.h](include/pic.h)).
+4. **Waiting in the kernel**: Kernel code is not interrupted by other tasks. It must call `task_wait`, `task_sleep` or `task_yield` when it has to wait, never loop until something changes.

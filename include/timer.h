@@ -14,6 +14,8 @@
  * Public API
  * -------------------------------------------------------------------------- */
 
+#define TIMER_HZ  100
+
 /* Initialize the timer at the specified frequency (e.g., 100 Hz) */
 void timer_install(uint32_t frequency);
 

@@ -13,6 +13,8 @@
 #include "../include/rtc.h"
 #include "../include/power.h"
 #include "../include/pmm.h"
+#include "../include/program.h"
+#include "../include/task.h"
 
 #define INPUT_MAX 256
 #define PATH_MAX  FS_MAX_FILENAME
@@ -232,6 +234,7 @@ static void shell_readline(char *buf, size_t len) {
 }
 
 static void print_prompt(void) {
+  if (terminal_col() != 0) terminal_putchar('\n');
   terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
   terminal_writestring("minios:");
   terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
@@ -248,8 +251,8 @@ static void print_prompt(void) {
 /* Two columns so the whole list fits on one screen */
 static const char *const command_list[][2] = {
     {"cmds            - show this list", "cls             - clear the screen"},
-    {"ref [cmd]       - explain a command", "ver             - show version"},
-    {"osinfo          - OS info and author", "sysinfo         - system dashboard"},
+    {"ref [cmd]       - explain a command", "run [prog] [&]  - run (& = background)"},
+    {"osinfo, ver     - about MiniOS", "sysinfo         - system dashboard"},
     {"new [file]      - create a file", "mkd [dir]       - create a directory"},
     {"edit [file]     - open in MiniEdit", "deld [dir]      - delete empty dir"},
     {"write [file]    - write one line", "goto [dir]      - change directory"},
@@ -263,12 +266,12 @@ static const char *const command_list[][2] = {
     {"notes [opts]    - new/list/view", "btm [file] [n]  - last n lines"},
     {"todo [opts]     - add/list/done/clear", "calc [expr]     - e.g. calc 5 + 3"},
     {"passgen [len]   - make a password", "color [name]    - text colour"},
-    {"flip            - flip a coin", "dice            - roll a dice"},
+    {"flip, dice      - toss a coin, roll", "tasks           - running programs"},
     {"wrt [text]      - print text", "history         - last 10 commands"},
     {"date            - date and time", "alive           - time since boot"},
     {"memo            - memory usage", "whoiam          - current user"},
     {"splash          - welcome banner", "rst             - restart"},
-    {"bye             - power off", ""},
+    {"bye             - power off", "kill [id]       - stop a program"},
 };
 
 static void cmd_cmds(void) {
@@ -332,7 +335,9 @@ static void cmd_edit(const char *filename)
     }
     char path[PATH_MAX];
     if (resolve_path(filename, path) < 0) return;
+    task_hold_output(1);
     editor_open(path);
+    task_hold_output(0);
 }
 
 static void cmd_write(const char *arg) {
@@ -659,6 +664,7 @@ static int fm_ask_path(char *path) {
 }
 
 static void cmd_fm(void) {
+  task_hold_output(1);
   while (1) {
     terminal_clear();
     terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
@@ -701,6 +707,7 @@ static void cmd_fm(void) {
     }
   }
   terminal_clear();
+  task_hold_output(0);
 }
 
 static void cmd_cpy(const char *arg) {
@@ -833,6 +840,51 @@ static void cmd_deld(const char *arg) {
 
 static void cmd_dtree(void) {
   fs_print_tree(current_dir);
+}
+
+/* Start `line` ("name arguments", optionally ending in "&"). Names without a
+ * '/' are looked up in /bin. Returns -1 if there is no such program. */
+static int run_program(const char *line) {
+  char command[INPUT_MAX], name[INPUT_MAX], path[PATH_MAX];
+  strcpy(command, line);
+
+  int len = strlen(command);
+  int background = len > 0 && command[len - 1] == '&';
+  if (background) command[len - 1] = '\0';
+
+  int n = 0;
+  while (command[n] && command[n] != ' ') n++;
+  memcpy(name, command, n);
+  name[n] = '\0';
+  const char *dir = strchr(name, '/') ? current_dir : "/bin";
+  if (n == 0 || fs_resolve(dir, name, path) < 0 || fs_size(path) < 0) return -1;
+
+  int id = program_start(path, command, current_dir);
+  if (id < 0) return 0;
+  if (background) terminal_printf("[%d] %s started.\n", id, name);
+  else task_run_foreground(id);
+  return 0;
+}
+
+static void cmd_run(const char *arg) {
+  if (*arg == '\0') {
+    terminal_writestring("Usage: run [program] [arguments] [&]\nPrograms:\n");
+    if (fs_is_dir("/bin")) fs_list_dir("/bin");
+    else terminal_writestring("  (none: programs are on the disk, see README)\n");
+  } else if (run_program(arg) < 0) {
+    terminal_writestring("Error: program not found. Type 'run' for a list.\n");
+  }
+}
+
+static void cmd_kill(const char *arg) {
+  int id;
+  if (parse_int(&arg, &id) < 0) {
+    terminal_writestring("Usage: kill [id]   (see 'tasks')\n");
+  } else if (task_kill(id) < 0) {
+    terminal_printf("Error: no program with id %d.\n", id);
+  } else {
+    task_yield(); /* let it end now, so the prompt can report it */
+  }
 }
 
 static void cmd_whoiam(void) {
@@ -1048,6 +1100,14 @@ static void cmd_ref(const char *arg) {
     terminal_writestring("  deld [dir] -- Delete directory\n  Example: deld projects\n");
   } else if (strcmp(arg, "dtree") == 0) {
     terminal_writestring("  dtree -- Show directory tree\n  Example: dtree\n");
+  } else if (strcmp(arg, "run") == 0) {
+    terminal_writestring("  run [program] [&] -- Run a program from /bin; Ctrl+C stops it.\n"
+                         "  With & it runs in the background. 'run' alone lists programs.\n"
+                         "  Example: run counter 5 &\n");
+  } else if (strcmp(arg, "tasks") == 0) {
+    terminal_writestring("  tasks -- List running programs\n  Example: tasks\n");
+  } else if (strcmp(arg, "kill") == 0) {
+    terminal_writestring("  kill [id] -- Stop a program\n  Example: kill 1\n");
   } else if (strcmp(arg, "cls") == 0) {
     terminal_writestring("  cls -- Clear screen\n  Example: cls\n");
   } else if (strcmp(arg, "wrt") == 0) {
@@ -1130,6 +1190,7 @@ void shell_run(void) {
   __asm__ volatile("sti");
 
   while (1) {
+    task_clean_up();
     print_prompt();
     shell_readline(input_buf, INPUT_MAX);
     for (int n = strlen(input_buf); n > 0 && input_buf[n - 1] == ' '; n--)
@@ -1152,6 +1213,7 @@ void shell_run(void) {
       shell_history[HISTORY_MAX - 1][INPUT_MAX - 1] = '\0';
     }
     total_commands_run++;
+    task_clean_up();
 
     char cmd[64];
     const char *arg = "";
@@ -1212,7 +1274,10 @@ void shell_run(void) {
     else if (strcmp(cmd, "splash") == 0) cmd_splash();
     else if (strcmp(cmd, "ver") == 0) cmd_ver();
     else if (strcmp(cmd, "ref") == 0) cmd_ref(arg);
-    else {
+    else if (strcmp(cmd, "run") == 0) cmd_run(arg);
+    else if (strcmp(cmd, "tasks") == 0) task_print_list();
+    else if (strcmp(cmd, "kill") == 0) cmd_kill(arg);
+    else if (run_program(line) < 0) {
       terminal_setcolor(COLOR_LIGHT_RED, COLOR_BLACK);
       terminal_printf("\nUnknown command: '%s'\n", cmd);
       terminal_writestring("Type 'cmds' for a list of commands.\n");

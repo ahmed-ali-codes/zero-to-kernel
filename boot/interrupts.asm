@@ -98,11 +98,11 @@ ISR_ERR    13   ; General Protection Fault
 ISR_ERR    14   ; Page Fault
 ISR_NO_ERR 15   ; Reserved
 ISR_NO_ERR 16   ; x87 FPU Error
-ISR_NO_ERR 17   ; Alignment Check
+ISR_ERR    17   ; Alignment Check
 ISR_NO_ERR 18   ; Machine Check
 ISR_NO_ERR 19   ; SIMD FP Exception
 ISR_NO_ERR 20   ; Virtualisation Exception
-ISR_NO_ERR 21   ; Reserved
+ISR_ERR    21   ; Control Protection
 ISR_NO_ERR 22   ; Reserved
 ISR_NO_ERR 23   ; Reserved
 ISR_NO_ERR 24   ; Reserved
@@ -111,7 +111,7 @@ ISR_NO_ERR 26   ; Reserved
 ISR_NO_ERR 27   ; Reserved
 ISR_NO_ERR 28   ; Reserved
 ISR_NO_ERR 29   ; Reserved
-ISR_NO_ERR 30   ; Security Exception
+ISR_ERR    30   ; Security Exception
 ISR_NO_ERR 31   ; Reserved
 
 ; ---------------------------------------------------------------------------
@@ -134,14 +134,23 @@ IRQ 13, 45   ; FPU
 IRQ 14, 46   ; Primary ATA
 IRQ 15, 47   ; Secondary ATA
 
+; System call: "int 0x80" from a program
+[GLOBAL syscall_entry]
+syscall_entry:
+    push dword 0
+    push dword 0x80
+    jmp isr_common_stub
+
 ; ---------------------------------------------------------------------------
-; isr_common_stub — shared handler for CPU exceptions
-; Stack at this point (bottom to top):
-;   [ss, useresp, eflags, cs, eip]   <- pushed by CPU
+; Common stubs — save the registers, call the C dispatcher, restore, return
+; Stack at this point (top to bottom):
 ;   [int_no, err_code]               <- pushed by our macro
+;   [eip, cs, eflags]                <- pushed by CPU
+;   [useresp, ss]                    <- also by CPU, if a program was running
 ; ---------------------------------------------------------------------------
-isr_common_stub:
-    pusha                   ; push edi, esi, ebp, esp, ebx, edx, ecx, eax
+%macro COMMON_STUB 2
+%1:
+    pusha                   ; push eax, ecx, edx, ebx, esp, ebp, esi, edi
     mov ax, ds
     push eax                ; save data segment
 
@@ -150,11 +159,20 @@ isr_common_stub:
     mov es, ax
     mov fs, ax
     mov gs, ax
+    cld                     ; compiled C code relies on this
 
     push esp                ; pass pointer to registers_t to C handler
-    call isr_handler
+    call %2
     add esp, 4              ; remove argument
+    jmp interrupt_return
+%endmacro
 
+COMMON_STUB isr_common_stub, isr_handler
+COMMON_STUB irq_common_stub, irq_handler
+
+; Also the first thing a new task runs (see task_create in task.c)
+[GLOBAL interrupt_return]
+interrupt_return:
     pop eax                 ; restore data segment
     mov ds, ax
     mov es, ax
@@ -163,34 +181,36 @@ isr_common_stub:
 
     popa
     add esp, 8              ; clean up int_no and err_code
-    sti
-    iret
+    iret                    ; also restores the interrupt flag
 
 ; ---------------------------------------------------------------------------
-; irq_common_stub — shared handler for hardware IRQs
+; task_switch_stack(uint32_t *save_esp, uint32_t new_esp)
+; Continue on another task's stack. Returns to wherever that task called
+; this function. The caller saves the other registers.
 ; ---------------------------------------------------------------------------
-irq_common_stub:
-    pusha
-    mov ax, ds
-    push eax
+[GLOBAL task_switch_stack]
+task_switch_stack:
+    mov eax, [esp+4]
+    mov edx, [esp+8]
+    push ebp
+    push ebx
+    push esi
+    push edi
+    mov [eax], esp
+    mov esp, edx
+    pop edi
+    pop esi
+    pop ebx
+    pop ebp
+    ret
 
-    mov ax, 0x10
-    mov ds, ax
-    mov es, ax
-    mov fs, ax
-    mov gs, ax
+; ---------------------------------------------------------------------------
+; tss_flush — tell the CPU which descriptor holds the task state segment
+; ---------------------------------------------------------------------------
+[GLOBAL tss_flush]
+tss_flush:
+    mov ax, 0x28
+    ltr ax
+    ret
 
-    push esp
-    call irq_handler
-    add esp, 4
-
-    pop eax
-    mov ds, ax
-    mov es, ax
-    mov fs, ax
-    mov gs, ax
-
-    popa
-    add esp, 8
-    sti
-    iret
+section .note.GNU-stack noalloc noexec nowrite progbits

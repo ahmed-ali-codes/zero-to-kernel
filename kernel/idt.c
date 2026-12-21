@@ -6,7 +6,9 @@
  *           Provides a C-level dispatcher (isr_handler / irq_handler) that
  *           the assembly stubs call after saving CPU state.
  *
- *           isr_handler: handles CPU exceptions (prints and halts)
+ *           isr_handler: handles CPU exceptions (ends the program that
+ *                        caused it, or halts if it was the kernel) and
+ *                        system calls
  *           irq_handler:  dispatches to registered C handler functions
  * ============================================================================ */
 
@@ -14,6 +16,8 @@
 #include "../include/screen.h"
 #include "../include/pic.h"
 #include "../include/memory.h"
+#include "../include/syscall.h"
+#include "../include/task.h"
 
 /* --------------------------------------------------------------------------
  * IDT storage (256 entries)
@@ -29,6 +33,9 @@ static isr_handler_t irq_handlers[16];
 /* Registered C handlers for ISRs/exceptions (0-31) */
 static isr_handler_t isr_handlers[32];
 
+static isr_handler_t syscall_handler;
+extern void syscall_entry(void);   /* interrupts.asm */
+
 /* --------------------------------------------------------------------------
  * Internal helper — set one IDT gate
  * -------------------------------------------------------------------------- */
@@ -37,7 +44,6 @@ static void idt_set_gate(uint8_t num, uint32_t base, uint16_t sel, uint8_t flags
     idt_entries[num].base_high = (base >> 16) & 0xFFFF;
     idt_entries[num].sel       = sel;
     idt_entries[num].always0   = 0;
-    /* OR with 0x60 to set the DPL (ring 0 = 0, but let's keep ring 0 only) */
     idt_entries[num].flags     = flags;
 }
 
@@ -104,6 +110,9 @@ void idt_install(void) {
     idt_set_gate(46, (uint32_t)irq14, 0x08, 0x8E);
     idt_set_gate(47, (uint32_t)irq15, 0x08, 0x8E);
 
+    /* The only one programs may call themselves (0x60 = ring 3) */
+    idt_set_gate(SYSCALL_VECTOR, (uint32_t)syscall_entry, 0x08, 0x8E | 0x60);
+
     idt_flush((uint32_t)&idt_ptr);
 }
 
@@ -113,12 +122,19 @@ void idt_set_handler(uint8_t num, isr_handler_t handler) {
         isr_handlers[num] = handler;
     } else if (num >= 32 && num < 48) {
         irq_handlers[num - 32] = handler;
+    } else if (num == SYSCALL_VECTOR) {
+        syscall_handler = handler;
     }
 }
 
 /* --------------------------------------------------------------------------
  * CPU exception names (for diagnostics)
  * -------------------------------------------------------------------------- */
+#define EXC_NMI            2
+#define EXC_DOUBLE_FAULT   8
+#define EXC_PAGE_FAULT    14
+#define EXC_MACHINE_CHECK 18
+
 static const char *exception_names[] = {
     "Division By Zero",         "Debug",
     "Non-Maskable Interrupt",   "Breakpoint",
@@ -139,7 +155,7 @@ static const char *exception_names[] = {
 };
 
 /* --------------------------------------------------------------------------
- * C dispatcher for CPU exceptions
+ * C dispatcher for CPU exceptions and system calls
  * -------------------------------------------------------------------------- */
 void isr_handler(registers_t *regs) {
     uint32_t num = regs->int_no;
@@ -150,7 +166,22 @@ void isr_handler(registers_t *regs) {
         return;
     }
 
-    /* Default: print and halt */
+    if (num == SYSCALL_VECTOR && syscall_handler) {
+        syscall_handler(regs);
+        task_before_return(regs, 0);
+        return;
+    }
+
+    uint32_t fault_address;
+    __asm__ volatile ("mov %%cr2, %0" : "=r"(fault_address));
+
+    /* A mistake in a program only ends that program */
+    int hardware_error = (num == EXC_NMI || num == EXC_DOUBLE_FAULT || num == EXC_MACHINE_CHECK);
+    if (num < 32 && (regs->cs & 3) && !hardware_error) {
+        task_crash(exception_names[num], num == EXC_PAGE_FAULT ? fault_address : regs->eip);
+    }
+
+    /* The kernel itself failed: print and halt */
     terminal_setcolor(COLOR_WHITE, COLOR_RED);
     terminal_writestring("\n*** KERNEL EXCEPTION ***\n");
     if (num < 32) {
@@ -162,7 +193,8 @@ void isr_handler(registers_t *regs) {
                     regs->eip, regs->cs, regs->eflags);
     terminal_printf("  EAX=0x%x  EBX=0x%x  ECX=0x%x  EDX=0x%x\n",
                     regs->eax, regs->ebx, regs->ecx, regs->edx);
-    terminal_printf("  Error code: 0x%x\n", regs->err_code);
+    terminal_printf("  Error code: 0x%x  Fault address: 0x%x\n",
+                    regs->err_code, fault_address);
     terminal_setcolor(COLOR_LIGHT_GREY, COLOR_BLACK);
     terminal_writestring("\nSystem halted. Restart QEMU.\n");
 
@@ -184,4 +216,6 @@ void irq_handler(registers_t *regs) {
 
     /* Send EOI to PIC */
     pic_send_eoi((uint8_t)irq_num);
+
+    task_before_return(regs, irq_num == 0);
 }

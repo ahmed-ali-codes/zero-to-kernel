@@ -7,12 +7,25 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 ## [Unreleased]
 
 ### Added
+- All RAM given to the virtual machine is used (up to 2 GB). The heap grows as needed.
+- Hard disk: files are stored on a FAT16 disk image and survive a reboot. Without a disk, MiniOS keeps files in RAM as before.
+- No more limits of 32 files and 256 bytes per file.
+- Multitasking: programs run at the same time as the shell.
+- Memory protection: a program that crashes is ended; the system keeps running.
+- Programs are loaded from `/bin` on the disk: `hello`, `counter`, `guess`, `bigfile`, `spin`, `crash`. Sources are in `user/`.
+- New commands `run`, `tasks` and `kill`; Ctrl+C stops the running program.
+- `make disk` and `make newdisk`.
 - `bootstrap.sh` supports Ubuntu/Debian, and Linux builds work with the system `gcc`.
 - `make test` boots MiniOS in QEMU and checks the shell. It runs on every push.
 - `make run RAM=128M` sets the memory of the virtual machine.
 - `date` shows the real date and time from the CMOS clock.
 - `bye` powers off the virtual machine (QEMU and VirtualBox ports).
 - MiniEdit: move the cursor with the arrow keys, insert and delete anywhere, status row with position and file size.
+
+### Changed
+- `memo` shows RAM and heap use, `disk` shows the storage in use and its free space.
+- Paths may contain `.`, `..` and repeated slashes; `goto ..` works from `/root`.
+- MiniEdit keeps your text and asks what to do if a file cannot be saved.
 
 ### Fixed
 - Caps Lock now affects letters only; digits and symbols are unchanged.
@@ -22,7 +35,6 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - `deld` refuses non-empty, current and system directories; `del` refuses directories.
 - `cmds` lists every command.
 - MiniOS boots on its own instead of waiting at the GRUB menu.
-- Boot message shows the real file limit (32).
 
 ---
 

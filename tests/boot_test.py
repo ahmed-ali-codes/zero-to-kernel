@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Boot the MiniOS ISO in QEMU, type commands and check the replies.
 
-Usage: python3 tests/boot_test.py [iso] [qemu-binary]
+Usage: python3 tests/boot_test.py [iso] [qemu-binary] [program-directory]
 
 Keys are sent through the QEMU monitor. Output is read from the serial port,
 where MiniOS mirrors everything it prints. Several machines run side by side,
@@ -22,13 +22,15 @@ import time
 BOOT_TIMEOUT = 60
 REPLY_TIMEOUT = 20
 PROMPT = "minios:/root> "
-MAKE_DISK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                         "..", "tools", "make_disk.sh")
+TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
+MAKE_DISK = os.path.join(TOOLS, "make_disk.sh")
+INSTALL = os.path.join(TOOLS, "install_programs.sh")
+CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
 BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 
 KEYS = {
     " ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus",
-    "+": "shift-equal", "*": "shift-8", "_": "shift-minus", "\n": "ret",
+    "+": "shift-equal", "*": "shift-8", "_": "shift-minus", "\n": "ret", "&": "shift-7",
 }
 
 
@@ -198,6 +200,82 @@ def test_paths(vm):
     expect(vm.run("new " + "a" * 70 + ".txt"), "path too long")
 
 
+def test_programs(vm):
+    boot(vm)
+    expect(vm.run("hello big world"), "Hello big world from program 1!")
+    expect(vm.run("run hello"), "Hello from program 1!")
+    expect(vm.run("nothing"), "Unknown command")
+    expect(vm.run("run /Big_Text_From_Linux.txt"), "not a program")
+
+
+def test_program_files(vm):
+    before = vm.run("memo")
+    expect(vm.run("bigfile data.bin 3000"), "Wrote and checked 3000 KB.")
+    expect(vm.run("laf"), "(3072000 bytes)")
+    assert vm.run("memo") == before, "memory was not given back"
+
+
+def test_keyboard_program(vm):
+    vm.type("guess\n")
+    low, high = 1, 100
+    while True:
+        guess = (low + high) // 2
+        vm.wait_for("Your guess: ")
+        vm.type("%d\n" % guess)
+        answer = vm.wait_for(r"Higher|Lower|Right")
+        if answer.endswith("Right"):
+            break
+        if answer.endswith("Higher"):
+            low = guess + 1
+        else:
+            high = guess - 1
+    vm.wait_for(re.escape(PROMPT))
+
+
+def test_crashing_programs(vm):
+    boot(vm)
+    for how in CRASHES:
+        text = vm.run("crash " + how)
+        expect(text, "crash crashed: ")
+        assert "Still running" not in text, text
+    expect(vm.run("crash call"), "The kernel refused all bad calls.")
+
+
+def test_multitasking(vm):
+    expect(vm.run("spin &"), "[1] spin started")
+    vm.wait_for("Spinning.*\n")
+    expect(vm.run("counter 4 &"), "[2] counter started")
+    # The shell answers while both run, and the counter gets its turns. Its
+    # output can end up in the middle of what is typed.
+    vm.type("calc 20 + 22\n")
+    vm.wait_for("Result: 42")
+    vm.wait_for("counter 4\n")
+    time.sleep(1)
+    text = vm.run("tasks")
+    expect(text, "[1] spin")
+    expect(text, "[2] counter finished.")
+    vm.type("spin\n")
+    vm.wait_for("Spinning.*\n")
+    vm.key("ctrl-c")
+    expect(vm.wait_for(re.escape(PROMPT)), "spin stopped.")
+    expect(vm.run("kill 1"), "[1] spin stopped.")
+    text = vm.run("tasks")
+    assert "spin" not in text and "[0] shell" in text, text
+
+
+def test_editor_holds_output(vm):
+    vm.run("counter 6 &")
+    vm.type("edit f.txt\n")
+    vm.wait_for("Save & Quit")
+    time.sleep(1.5)
+    assert "counter" not in vm.output()[vm.position:], "text over the editor"
+    vm.key("esc")
+    vm.wait_for("counter 6\n")
+    time.sleep(1)
+    vm.type("\n")
+    vm.wait_for("counter finished")
+
+
 def test_big_file_on_linux(vm):
     copied = linux("mcopy", "-i", vm.disk, "::/root/Copy_With_Long_Name.txt", "-")
     assert copied == BIG_TEXT, "the copy differs from the original"
@@ -224,6 +302,10 @@ FILE_TESTS = [test_boot, test_files, test_directories, test_paths,
               test_editor_cursor, test_power_off]
 REBOOT_TESTS = [test_after_reboot, test_power_off]
 RAM_TESTS = [test_all_ram, test_big_file, test_power_off, test_big_file_on_linux]
+PROGRAM_TESTS = [test_programs, test_program_files, test_keyboard_program,
+                 test_power_off]
+TASK_TESTS = [test_crashing_programs, test_multitasking,
+              test_editor_holds_output, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
                  test_long_input, test_directories, test_date, test_power_off]
 
@@ -247,36 +329,47 @@ def run_tests(tests, *machine, **options):
     return True
 
 
-def new_disk(workdir, name):
+def new_disk(workdir, name, programs):
     disk = os.path.join(workdir, name)
     big = disk + ".txt"
     linux(MAKE_DISK, disk, "16M")
     with open(big, "w") as f:
         f.write(BIG_TEXT)
     linux("mcopy", "-i", disk, big, "::/Big_Text_From_Linux.txt")
+    linux(INSTALL, disk, *[os.path.join(programs, name)
+                           for name in sorted(os.listdir(programs))])
     return disk
 
 
 def main():
     iso = sys.argv[1] if len(sys.argv) > 1 else "iso/minios.iso"
     qemu = sys.argv[2] if len(sys.argv) > 2 else "qemu-system-i386"
+    programs = sys.argv[3] if len(sys.argv) > 3 else "build/bin"
     with tempfile.TemporaryDirectory() as workdir:
         def machine(name, tests, **options):
             return run_tests(tests, iso, qemu, os.path.join(workdir, name), **options)
 
         def files():
-            disk = new_disk(workdir, "files.img")
+            disk = new_disk(workdir, "files.img", programs)
             return (machine("files", FILE_TESTS, disk=disk) and
                     machine("reboot", REBOOT_TESTS, disk=disk))
 
         def ram():
-            disk = new_disk(workdir, "ram.img")
+            disk = new_disk(workdir, "ram.img", programs)
             return machine("ram", RAM_TESTS, disk=disk, ram="128M")
+
+        def run_programs():
+            disk = new_disk(workdir, "programs.img", programs)
+            return machine("programs", PROGRAM_TESTS, disk=disk)
+
+        def tasks():
+            disk = new_disk(workdir, "tasks.img", programs)
+            return machine("tasks", TASK_TESTS, disk=disk)
 
         def no_disk():
             return machine("no-disk", NO_DISK_TESTS)
 
-        groups = [files, ram, no_disk]
+        groups = [files, ram, run_programs, tasks, no_disk]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

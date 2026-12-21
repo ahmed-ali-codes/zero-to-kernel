@@ -47,8 +47,7 @@ _start:
     ; top of our reserved stack region.
     mov esp, stack_top
 
-    ; Optional: push multiboot info (eax = magic, ebx = info struct pointer)
-    ; These will be useful if you later want to read the memory map.
+    ; Pass on what GRUB tells us; pmm.c reads the memory map from it
     push ebx            ; multiboot_info_t *
     push eax            ; multiboot magic
 
@@ -62,3 +61,5 @@ _start:
     hlt
     jmp .hang
 .end:
+
+section .note.GNU-stack noalloc noexec nowrite progbits

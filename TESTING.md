@@ -10,7 +10,8 @@ MiniOS runs in a bare-metal emulator. Tests should be run using the following ho
 
 ```text
 CPU Architecture : x86 (i386/i686 target)
-Physical Memory  : 32 MiB (allocated via QEMU flag `-m 32M`)
+Physical Memory  : 32 MiB by default (`make run RAM=...`)
+Hard Disk        : FAT16 image, 64 MiB by default
 Emulation Host   : QEMU emulator (v8.0 or later recommended)
 Video Output     : Standard VGA Display (VGA text buffer at 0xB8000)
 Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
@@ -18,7 +19,7 @@ Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
 
 ### Automatic boot test
 
-`make test` boots the ISO in QEMU without a window, types commands and checks the replies. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
+`make test` boots the ISO in several virtual machines at once, types commands and checks the replies. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking and Ctrl+C, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
 
 ---
 
@@ -29,14 +30,14 @@ Ensure the boot sequence runs correctly by verifying the boot sequence output:
 1. **Clean compilation**: Verify that running `make clean && make` finishes with no compiler warnings or linker errors.
 2. **Launch Time**: Run `make run`. The QEMU window must load the GRUB kernel and display the console shell prompt within **3 seconds**.
 3. **Subsystem Logs**: Ensure each initialization block prints `[ OK ]` on the splash screen:
-   - `[ OK ] Memory manager (256 KiB heap)`
-   - `[ OK ] Global Descriptor Table (GDT)`
-   - `[ OK ] Interrupt Descriptor Table (IDT)`
-   - `[ OK ] 8259 PIC (IRQs remapped to 0x20-0x2F)`
+   - `[ OK ] Memory manager (32 MB RAM)`
+   - `[ OK ] CPU tables (GDT, IDT, PIC)`
+   - `[ OK ] Memory protection (paging)`
+   - `[ OK ] Multitasking and system calls`
    - `[ OK ] Programmable Interval Timer (100 Hz)`
    - `[ OK ] PS/2 Keyboard driver (IRQ1)`
    - `[ OK ] PS/2 Mouse driver with scroll wheel (IRQ12)`
-   - `[ OK ] In-memory filesystem (32 files x 256 B)`
+   - `[ OK ] Filesystem on disk (FAT16)`
 
 ---
 
@@ -60,7 +61,7 @@ Test the terminal shell commands to ensure appropriate behavior:
 
 ## 4. Filesystem & Text Editor (MiniEdit) Testing
 
-Because the filesystem operates entirely in volatile memory, testing verifies read/write logic:
+Files must still be there after `bye` and another `make run`.
 
 ### 4.1. File Creation & Directory Nesting Test
 1. Create a directory: `mkd docs`
@@ -79,16 +80,21 @@ Because the filesystem operates entirely in volatile memory, testing verifies re
 1. Run `edit notes.txt`
 2. The screen should switch to the editor layout. Type some test paragraphs, then use the arrow keys to insert and delete text in the middle.
 3. Press `ESC` to save and close the editor.
-4. Run `see notes.txt` and verify that the edited content was correctly written to memory.
+4. Run `see notes.txt` and verify the edited content.
 
 ---
 
-## 5. Memory Heap Check
+## 5. Memory Leak Check
 
-Nothing in MiniOS calls `kmalloc()` yet: files are stored in a fixed table, not on the heap. The heap therefore cannot be leak-tested from the shell.
+1. Run `hello` once, so the heap has its first block, then `memo`.
+2. Run `bigfile test.bin 3000` a few times.
+3. Run `memo` again. All three numbers should be the same as before.
 
-1. Run `memo`. It should report `Heap used  : 0 bytes`.
-2. Create, write and delete a few files.
-3. Run `memo` again. It should still report `0 bytes`.
+---
 
-Once a subsystem starts using `kmalloc()`, replace this with a real leak test: note the used bytes, allocate, free, and confirm the value returns to where it started.
+## 6. Multitasking and Protection
+
+1. Run `spin &`, then `counter 5 &`. The counter must keep counting and the shell must stay usable.
+2. `tasks` lists both. `kill 1` stops `spin`.
+3. Run `spin` without `&` and press Ctrl+C.
+4. Run `crash null`, `crash kernel` and `crash stack`. Each must end with a "crashed" message and return to the prompt.

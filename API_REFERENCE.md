@@ -54,12 +54,6 @@ void terminal_printf(const char *fmt, ...);
 
 Declared in [memory.h](include/memory.h). Manages dynamic memory allocation.
 
-### `memory_init`
-```c
-void memory_init(void);
-```
-- **Description**: Initializes the 256 KiB heap memory region. Configures a single large free block spanning the whole arena.
-
 ### `kmalloc`
 ```c
 void *kmalloc(size_t size);
@@ -81,10 +75,15 @@ void kfree(void *ptr);
 ```c
 void memory_print_stats(void);
 ```
-- **Description**: Prints diagnostic heap information showing:
-  - Total heap size.
-  - Allocated/active bytes.
-  - Available free space.
+- **Description**: Prints the total and free RAM and the heap bytes in use.
+
+### `pmm_alloc_pages` / `pmm_free_pages` (`pmm.h`)
+```c
+void *pmm_alloc_pages(uint32_t count);
+void pmm_free_pages(void *addr, uint32_t count);
+```
+- **Description**: Allocates or releases `count` neighbouring 4 KiB pages. New pages are not cleared.
+- **Return**: Address of the first page, or `NULL` if there is no such run.
 
 ---
 
@@ -96,7 +95,7 @@ Declared in [keyboard.h](include/keyboard.h).
 ```c
 char keyboard_getchar(void);
 ```
-- **Description**: Blocks the current execution thread until a key-down event is registered, then returns the corresponding ASCII character.
+- **Description**: Waits for a key while other tasks run, then returns the corresponding ASCII character.
 - **Return**: The ASCII code of the key pressed. Handles Arrow keys via special control constants:
   - `KEY_UP_ARROW` (`0x11`)
   - `KEY_DOWN_ARROW` (`0x12`)
@@ -115,30 +114,38 @@ int keyboard_readline(char *buf, size_t len);
 
 ---
 
-## 4. In-Memory Filesystem (`filesystem.h`)
+## 4. Filesystem (`filesystem.h`)
 
-Declared in [filesystem.h](include/filesystem.h).
+Declared in [filesystem.h](include/filesystem.h). All paths are absolute; use `fs_resolve` to get one.
 
 ### `fs_init`
 ```c
-void fs_init(void);
+const char *fs_init(void);
 ```
-- **Description**: Initializes the file table in memory. Clears all file entries and marks the system as empty. Creates the default `/root` directory.
+- **Description**: Uses the FAT16 disk if there is one, otherwise RAM. Creates `/root` if it is missing.
+- **Return**: Text for the boot screen.
+
+### `fs_resolve`
+```c
+int fs_resolve(const char *cwd, const char *arg, char *out);
+```
+- **Description**: Turns `arg` into an absolute path, relative to `cwd`. Handles `.`, `..` and repeated slashes. `out` holds `FS_MAX_FILENAME` bytes.
+- **Return**: `0` on success, `-1` if the path is too long.
 
 ### `fs_create`
 ```c
 int fs_create(const char *name);
 ```
-- **Description**: Registers a new empty file in the file table.
+- **Description**: Creates a new empty file.
 - **Parameters**:
   - `name`: Absolute path of the file (e.g., `/root/notes.txt`).
-- **Return**: `0` on success, `-1` on failure (e.g., duplicate filename or file table full).
+- **Return**: `0` on success, `-1` on failure (e.g., the name exists or the disk is full).
 
 ### `fs_create_dir`
 ```c
 int fs_create_dir(const char *name);
 ```
-- **Description**: Creates a new virtual directory block path.
+- **Description**: Creates a new directory.
 - **Return**: `0` on success, `-1` on error.
 
 ### `fs_write`
@@ -149,25 +156,32 @@ int fs_write(const char *name, const char *data, size_t len);
 - **Parameters**:
   - `name`: Path of the target file.
   - `data`: Pointer to the source data buffer.
-  - `len`: Length of data to write (maximum 256 bytes).
-- **Return**: Number of bytes written, or `-1` if the file does not exist.
+  - `len`: Length of data to write.
+- **Return**: Number of bytes written, or `-1` on error. The old contents survive a failed write.
 
 ### `fs_read`
 ```c
-int fs_read(const char *name, char *buf, size_t buf_size);
+int fs_read(const char *name, uint32_t offset, void *buf, size_t len);
 ```
-- **Description**: Reads contents of a file into the target buffer.
+- **Description**: Reads up to `len` bytes of a file, starting at `offset`.
 - **Parameters**:
   - `name`: Path of the target file.
   - `buf`: Destination memory buffer.
-  - `buf_size`: Max bytes to write to `buf`.
+  - `len`: Size of `buf`.
 - **Return**: Number of bytes read, or `-1` if the file does not exist.
+
+### `fs_size` / `fs_load`
+```c
+int fs_size(const char *name);
+char *fs_load(const char *name, int *size);
+```
+- **Description**: `fs_size` returns the size in bytes, or `-1` if there is no such file. `fs_load` reads the whole file into new memory and adds a final `\0`; release it with `kfree`.
 
 ### `fs_delete`
 ```c
 int fs_delete(const char *name);
 ```
-- **Description**: Permanently deletes a file or an empty directory from the file table.
+- **Description**: Permanently deletes a file or an empty directory.
 - **Return**: `0` on success, `-1` if the entry is not found, `-2` if the directory is not empty.
 
 ---
@@ -200,3 +214,47 @@ int rtc_read(rtc_time_t *out);
 void power_off(void);
 ```
 - **Description**: Powers off the virtual machine (QEMU or VirtualBox), or halts the CPU elsewhere. Never returns.
+
+---
+
+## 7. Tasks and Programs (`task.h`, `program.h`)
+
+### `program_start`
+```c
+int program_start(const char *path, const char *line, const char *cwd);
+```
+- **Description**: Loads an ELF program and starts it. `line` is split at spaces into `argv`.
+- **Return**: Task id, or `-1` after printing an error.
+
+### `task_wait` / `task_wake`
+```c
+void task_wait(const void *event);
+void task_wake(const void *event);
+```
+- **Description**: `task_wait` lets other tasks run until `task_wake` is called with the same address, or the task is killed. Interrupt handlers may call `task_wake`.
+
+### `task_sleep` / `task_kill`
+```c
+void task_sleep(uint32_t milliseconds);
+int task_kill(int id);
+```
+- **Description**: Pauses the running task; asks a program to stop.
+
+---
+
+## 8. System Calls (for programs)
+
+Programs use the functions in [user/lib.h](user/lib.h):
+
+| Function | Description |
+|---|---|
+| `exit(code)` | End the program. Returning from `main` does the same |
+| `write(text, length)`, `print(text)` | Print on the screen |
+| `read_key()` | Wait for a key; `-1` in the background |
+| `sleep_ms(ms)` | Pause |
+| `uptime_ms()` | Time since boot |
+| `my_id()` | Own task id |
+| `file_size(path)` | Size in bytes, or `-1` |
+| `read_file(path, offset, buffer, size)` | Number of bytes read, or `-1` |
+| `write_file(path, data, size)` | Create or replace a file; bytes written, or `-1` |
+| `more_memory(bytes)` | New zeroed memory, or `NULL` |

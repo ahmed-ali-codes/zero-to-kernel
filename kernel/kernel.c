@@ -9,9 +9,9 @@
  *   1. Screen driver     — so we can print anything
  *   2. Print boot banner
  *   3. Memory manager    — find out how much RAM there is
- *   4. GDT               — protected mode segments
- *   5. IDT               — interrupt gates
- *   6. PIC               — remap hardware IRQs away from exceptions
+ *   4. GDT, IDT, PIC     — segments, interrupt gates, hardware IRQs
+ *   5. Paging            — protects the kernel and programs from each other
+ *   6. Tasks             — the scheduler and system calls
  *   7. Timer, keyboard and mouse drivers
  *   8. Filesystem        — on the disk, or in RAM if there is none
  *   9. Shell             — enter the command loop (never returns)
@@ -20,6 +20,9 @@
 #include "../include/screen.h"
 #include "../include/memory.h"
 #include "../include/pmm.h"
+#include "../include/paging.h"
+#include "../include/program.h"
+#include "../include/task.h"
 #include "../include/gdt.h"
 #include "../include/idt.h"
 #include "../include/pic.h"
@@ -93,20 +96,23 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     strcat(text, " MB RAM)");
     ok(text);
 
-    /* 4. GDT */
+    /* 4. CPU tables: segments, interrupts, and IRQs moved to vectors 32-47 */
     gdt_install();
-    ok("Global Descriptor Table (GDT)");
-
-    /* 5. IDT */
     idt_install();
-    ok("Interrupt Descriptor Table (IDT)");
-
-    /* 6. PIC — remap IRQs 0-15 to vectors 32-47 */
     pic_init();
-    ok("8259 PIC (IRQs remapped to 0x20-0x2F)");
+    ok("CPU tables (GDT, IDT, PIC)");
+
+    /* 5. Paging */
+    paging_init();
+    ok("Memory protection (paging)");
+
+    /* 6. Tasks — the shell becomes task 0 */
+    task_init();
+    syscall_install();
+    ok("Multitasking and system calls");
 
     /* 7. Timer */
-    timer_install(100);
+    timer_install(TIMER_HZ);
     ok("Programmable Interval Timer (100 Hz)");
 
     /* 8. Keyboard */

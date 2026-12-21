@@ -26,7 +26,8 @@ void keyboard_install(void);
 /* Internal IRQ1 handler — called by the interrupt dispatcher */
 void keyboard_handler_internal(void);
 
-/* Block until a printable character is available; returns it */
+/* Wait for a key while other tasks run; returns its character. Returns 0 if
+ * the waiting program is being stopped. */
 char keyboard_getchar(void);
 
 /* Read a full line of input into `buf` (max `len-1` chars + null).

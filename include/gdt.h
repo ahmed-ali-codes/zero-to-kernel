@@ -2,8 +2,8 @@
  * include/gdt.h — Global Descriptor Table Interface
  *
  * Purpose : Public API for GDT setup. The GDT defines memory segments
- *           (code + data) in protected mode. We set up three descriptors:
- *           null, kernel code (ring 0), and kernel data (ring 0).
+ *           (code + data) in protected mode: one pair for the kernel
+ *           (ring 0) and one for programs (ring 3), plus the TSS.
  * ============================================================================ */
 
 #ifndef GDT_H
@@ -44,5 +44,10 @@ extern void gdt_flush(uint32_t gdt_ptr_addr);
 /* Segment selector constants */
 #define GDT_KERNEL_CODE_SEG  0x08
 #define GDT_KERNEL_DATA_SEG  0x10
+#define GDT_USER_CODE_SEG    0x1B   /* entry 3, ring 3 */
+#define GDT_USER_DATA_SEG    0x23   /* entry 4, ring 3 */
+
+/* Stack the CPU switches to when a program is interrupted */
+void gdt_set_kernel_stack(uint32_t top);
 
 #endif /* GDT_H */

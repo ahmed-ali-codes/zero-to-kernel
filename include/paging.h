@@ -26,6 +26,10 @@ void paging_init(void);
 /* The address space used while no program is running */
 uint32_t *paging_kernel_space(void);
 
+/* Make a device's memory available to the kernel. Call right after
+ * paging_init(); returns where it can be found. */
+void *paging_map_device(uint32_t address, uint32_t size);
+
 void paging_switch(uint32_t *space);
 
 /* Create or release a program's address space, with all pages in it.

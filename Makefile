@@ -112,6 +112,7 @@ C_SRCS := \
     kernel/kernel.c     \
     kernel/terminal.c   \
     kernel/screen.c     \
+    kernel/gfx.c        \
     kernel/pmm.c        \
     kernel/memory.c     \
     kernel/gdt.c        \

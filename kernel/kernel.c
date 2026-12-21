@@ -21,6 +21,8 @@
 #include "../include/memory.h"
 #include "../include/pmm.h"
 #include "../include/paging.h"
+#include "../include/gfx.h"
+#include "../include/screen.h"
 #include "../include/program.h"
 #include "../include/task.h"
 #include "../include/gdt.h"
@@ -96,11 +98,14 @@ static void run_shell(void) {
  *
  * Parameters passed by GRUB (from boot.asm):
  *   magic — should be 0x2BADB002 (Multiboot magic)
- *   mbi   — address of the multiboot info, which has the memory map
+ *   mbi   — address of the multiboot info, which describes the memory and
+ *           the screen
  * -------------------------------------------------------------------------- */
 void kernel_main(unsigned int magic, unsigned int mbi) {
     /* 1. Screen — must be first so all subsequent prints work */
+    gfx_init(magic, mbi);
     terminal_init(&boot_terminal);
+    screen_init();
 
     /* 2. Boot banner */
     print_banner();
@@ -127,6 +132,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
 
     /* 5. Paging */
     paging_init();
+    gfx_map();
     ok("Memory protection (paging)");
 
     /* 6. Tasks — the running code becomes task 0 */

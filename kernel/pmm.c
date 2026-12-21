@@ -8,20 +8,9 @@
 
 #include "../include/pmm.h"
 #include "../include/memory.h"
+#include "../include/multiboot.h"
 
-#define MULTIBOOT_MAGIC      0x2BADB002
-#define MULTIBOOT_HAS_MEM    (1u << 0)
-#define MULTIBOOT_HAS_MMAP   (1u << 6)
 #define MMAP_TYPE_RAM        1
-
-typedef struct __attribute__((packed)) {
-    uint32_t flags;
-    uint32_t mem_lower;       /* KiB below 1 MiB */
-    uint32_t mem_upper;       /* KiB above 1 MiB */
-    uint32_t boot_device, cmdline, mods_count, mods_addr, syms[4];
-    uint32_t mmap_length;
-    uint32_t mmap_addr;
-} multiboot_info_t;
 
 typedef struct __attribute__((packed)) {
     uint32_t size;            /* of the rest of this entry */

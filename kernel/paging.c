@@ -24,6 +24,8 @@
 #define USER_FIRST     (USER_START / LARGE_PAGE)
 #define USER_LAST      (USER_END / LARGE_PAGE)
 
+#define DEVICE_START   0xD0000000u
+
 #define KERNEL_START   0x100000u
 extern char kernel_data_start[];    /* from linker.ld */
 
@@ -57,6 +59,16 @@ void paging_init(void) {
         "mov %%eax, %%cr0\n"
         "jmp 1f\n1:\n"
         : : "r"(kernel_space) : "eax", "memory");
+}
+
+void *paging_map_device(uint32_t address, uint32_t size) {
+    static uint32_t next = DEVICE_START;
+    uint32_t start = next + address % LARGE_PAGE;
+    uint32_t end   = start + size;
+    for (address -= address % LARGE_PAGE; next < end; next += LARGE_PAGE, address += LARGE_PAGE) {
+        kernel_space[next / LARGE_PAGE] = address | PAGE_PRESENT | PAGE_WRITE | PAGE_LARGE;
+    }
+    return (void *)start;
 }
 
 uint32_t *paging_kernel_space(void) { return kernel_space; }

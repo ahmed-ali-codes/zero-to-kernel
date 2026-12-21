@@ -14,7 +14,8 @@
 ; --------------------------------------------------------------------------
 MBALIGN     equ 1 << 0              ; align loaded modules on page boundaries
 MEMINFO     equ 1 << 1              ; provide memory map
-FLAGS       equ MBALIGN | MEMINFO   ; multiboot flags
+VIDEO       equ 1 << 2              ; choose a graphics mode
+FLAGS       equ MBALIGN | MEMINFO | VIDEO ; multiboot flags
 MAGIC       equ 0x1BADB002          ; multiboot magic number
 CHECKSUM    equ -(MAGIC + FLAGS)    ; checksum: magic + flags + checksum = 0
 
@@ -26,6 +27,9 @@ align 4
     dd MAGIC
     dd FLAGS
     dd CHECKSUM
+    dd 0, 0, 0, 0, 0                ; load addresses: GRUB takes them from the ELF file
+    dd 0                            ; graphics, not text
+    dd 1024, 768, 32                ; width, height, bits per pixel (a wish)
 
 ; --------------------------------------------------------------------------
 ; BSS — uninitialised data (stack lives here)

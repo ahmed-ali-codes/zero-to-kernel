@@ -7,6 +7,9 @@
 
 #include "terminal.h"
 
+/* Clear the screen — before anything is printed */
+void screen_init(void);
+
 /* Draw what changed in a terminal, if it is one that is visible */
 void screen_update(terminal_t *t);
 

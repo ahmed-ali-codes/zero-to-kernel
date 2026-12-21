@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Boot the MiniOS ISO in QEMU, type commands and check the replies.
 
-Usage: python3 tests/boot_test.py [iso] [qemu-binary] [program-directory]
+Usage: python3 tests/boot_test.py [iso] [qemu-binary] [program-directory] [kernel]
 
-Keys are sent through the QEMU monitor. Output is read from the serial port,
-where MiniOS mirrors everything it prints. Several machines run side by side,
-some with a new disk and one without a disk.
+Keys and mouse movements are sent through the QEMU monitor. Output is read
+from the serial port, where MiniOS mirrors everything it prints; what windows
+look like is checked on screenshots. Several machines run side by side, with
+and without a disk. One starts [kernel] without GRUB and so in text mode.
 """
 
 import concurrent.futures
@@ -26,6 +27,9 @@ TOOLS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools")
 MAKE_DISK = os.path.join(TOOLS, "make_disk.sh")
 INSTALL = os.path.join(TOOLS, "install_programs.sh")
 CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
+BLUE, GREY, RED = (0x2F, 0x6F, 0xDE), (0x5A, 0x64, 0x72), (0xD6, 0x45, 0x41)
+BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Clock": (180, 752),
+           "Snake": (240, 752)}
 BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 
 KEYS = {
@@ -35,17 +39,20 @@ KEYS = {
 
 
 class MiniOS:
-    def __init__(self, iso, qemu, workdir, ram="32M", disk=None):
+    def __init__(self, iso, qemu, workdir, ram="32M", disk=None, kernel=None):
         os.makedirs(workdir)
         self.disk = disk
         self.log_path = os.path.join(workdir, "serial.log")
         monitor_path = os.path.join(workdir, "monitor")
         self.position = 0
+        self.picture_path = os.path.join(workdir, "screen.ppm")
+        self.mouse = (512, 384)         # MiniOS starts it in the middle
         self.process = subprocess.Popen([
-            qemu, "-cdrom", iso, "-boot", "d", "-m", ram, "-display", "none",
+            qemu, "-m", ram, "-display", "none",
             "-no-reboot", "-serial", "file:" + self.log_path,
             "-monitor", "unix:%s,server=on,wait=off" % monitor_path,
-        ] + (["-drive", "file=%s,format=raw,if=ide,index=0" % disk] if disk else []))
+        ] + (["-kernel", kernel] if kernel else ["-cdrom", iso, "-boot", "d"])
+          + (["-drive", "file=%s,format=raw,if=ide,index=0" % disk] if disk else []))
         self.monitor = socket.socket(socket.AF_UNIX)
         deadline = time.time() + REPLY_TIMEOUT
         while True:
@@ -73,9 +80,50 @@ class MiniOS:
         except FileNotFoundError:
             return ""
 
-    def key(self, name):
-        self.monitor.sendall(("sendkey %s 10\n" % name).encode())
+    def command(self, text):
+        self.monitor.sendall((text + "\n").encode())
         time.sleep(0.04)
+
+    def key(self, name):
+        self.command("sendkey %s 10" % name)
+
+    def move(self, x, y):
+        while self.mouse != (x, y):
+            step = [max(-100, min(100, to - at)) for to, at in zip((x, y), self.mouse)]
+            self.command("mouse_move %d %d" % tuple(step))
+            self.mouse = (self.mouse[0] + step[0], self.mouse[1] + step[1])
+
+    def click(self, x, y, to=None):
+        """Click, or drag to another place."""
+        self.move(x, y)
+        self.command("mouse_button 1")
+        if to:
+            self.move(*to)
+        self.command("mouse_button 0")
+
+    def colors(self, *points):
+        """Colours of some points on the screen."""
+        if os.path.exists(self.picture_path):
+            os.remove(self.picture_path)
+        self.command("screendump " + self.picture_path)
+        deadline = time.time() + REPLY_TIMEOUT
+        while time.time() < deadline:
+            try:
+                with open(self.picture_path, "rb") as f:
+                    header, size, depth, data = f.read().split(b"\n", 3)
+                width, height = map(int, size.split())
+                if len(data) == width * height * 3:
+                    return [tuple(data[(y * width + x) * 3:][:3]) for x, y in points]
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.05)
+        raise AssertionError("no screenshot")
+
+    def wait_for_color(self, point, color):
+        deadline = time.time() + REPLY_TIMEOUT
+        while self.colors(point)[0] != color:
+            assert time.time() < deadline, "%s is %s, not %s" % (point, self.colors(point)[0], color)
+            time.sleep(0.05)
 
     def type(self, text):
         for ch in text:
@@ -285,6 +333,96 @@ def test_shell_restart(vm):
     expect(vm.run("crash null"), "crash crashed: ")
 
 
+def test_windows(vm):
+    boot(vm)
+    vm.wait_for_color((500, 30), BLUE)              # title bar of the terminal
+    vm.click(*BUTTONS["Terminal"])
+    vm.wait_for(re.escape(PROMPT))
+    vm.wait_for_color((500, 58), BLUE)
+    assert vm.colors((500, 30)) == [GREY], "the first window is still active"
+    expect(vm.run("wrt second"), "second")
+
+    vm.click(300, 60, to=(420, 360))                # drag it by its title bar
+    vm.wait_for_color((620, 358), BLUE)
+    vm.click(300, 200)                              # activate the first one
+    vm.wait_for_color((500, 30), BLUE)
+    text = vm.run("tasks")
+    expect(text, "[1] shell                    running")
+    expect(text, "[2] shell                    waiting")
+
+    vm.click(815, 364)                              # close the second one
+    vm.wait_for_color((750, 500), vm.colors((1000, 500))[0])
+    assert "[2]" not in vm.run("tasks")
+
+
+def test_apps(vm):
+    vm.run("laf")
+    before = vm.run("memo")
+    for name in ("Files", "Clock", "Snake"):
+        vm.click(*BUTTONS[name])
+        time.sleep(1)
+    vm.click(320, 752)                              # back to the terminal
+    text = vm.run("tasks")
+    for name in ("files", "clock", "snake"):
+        expect(text, name)
+    for _ in range(3):
+        vm.key("alt-tab")
+        vm.key("alt-f4")
+        time.sleep(0.5)
+    text = vm.run("tasks")
+    assert text.count("[") == 2, "an app is still running:\n" + text
+    assert vm.run("memo") == before, "memory was not given back"
+
+
+def test_files_app(vm):
+    """Open /bin/hello and a new folder with the keyboard and mouse."""
+    vm.type("files /bin &\n")
+    vm.wait_for("started.\n")
+    time.sleep(1)
+    names = sorted(os.listdir(vm.programs))
+    for _ in range(names.index("hello")):
+        vm.key("down")
+    vm.key("ret")
+    expect(vm.wait_for("Hello from program.*(.|\n)*" + re.escape(PROMPT)), "/bin/hello")
+    vm.type("exit\n")
+    time.sleep(1)
+    vm.key("backspace")                             # up, to /
+    # "New folder". This is the sixth window, and each one opens a bit further
+    # down and to the right than the last one.
+    vm.click(282, 206)
+    vm.type("made here\n")
+    time.sleep(0.5)
+    vm.key("alt-f4")
+    vm.type("\n")
+    vm.wait_for("files finished")
+    vm.type("goto /\nlaf\n")
+    vm.wait_for("made here +<DIR>")
+    vm.type("goto /root\n")
+    vm.wait_for("minios:/root> $")
+
+
+def test_crashing_window(vm):
+    text = vm.run("crash window")
+    expect(text, "The kernel refused all bad windows.")
+    expect(text, "crash crashed: Page Fault")
+    time.sleep(0.2)
+    assert vm.colors((500, 30)) == [BLUE], "the window of the crashed program is left"
+
+
+def test_text_mode(vm):
+    boot(vm)
+    expect(vm.run("clock"), "runs in text mode")
+    vm.type("exit\n")
+    vm.wait_for("Starting a new shell.")
+    vm.wait_for(re.escape(PROMPT))
+    expect(vm.run("calc 1 + 1"), "Result: 2")
+
+
+def test_little_ram(vm):
+    boot(vm)
+    expect(vm.run("hello"), "Hello from program 2!")
+
+
 def test_editor_holds_output(vm):
     vm.run("counter 6 &")
     vm.type("edit f.txt\n")
@@ -328,6 +466,10 @@ PROGRAM_TESTS = [test_programs, test_program_files, test_keyboard_program,
                  test_disk_is_shared, test_power_off]
 TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
               test_editor_holds_output, test_power_off]
+DESKTOP_TESTS = [test_windows, test_apps, test_files_app, test_crashing_window,
+                 test_power_off]
+TEXT_TESTS = [test_text_mode, test_files, test_power_off]
+LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
                  test_long_input, test_directories, test_date, test_power_off]
 
@@ -367,6 +509,8 @@ def main():
     iso = sys.argv[1] if len(sys.argv) > 1 else "iso/minios.iso"
     qemu = sys.argv[2] if len(sys.argv) > 2 else "qemu-system-i386"
     programs = sys.argv[3] if len(sys.argv) > 3 else "build/bin"
+    kernel = sys.argv[4] if len(sys.argv) > 4 else "build/kernel.elf"
+    MiniOS.programs = programs
     with tempfile.TemporaryDirectory() as workdir:
         def machine(name, tests, **options):
             return run_tests(tests, iso, qemu, os.path.join(workdir, name), **options)
@@ -391,7 +535,18 @@ def main():
         def no_disk():
             return machine("no-disk", NO_DISK_TESTS)
 
-        groups = [files, ram, run_programs, tasks, no_disk]
+        def desktop():
+            disk = new_disk(workdir, "desktop.img", programs)
+            return machine("desktop", DESKTOP_TESTS, disk=disk)
+
+        def text_mode():
+            return machine("text", TEXT_TESTS, kernel=kernel)
+
+        def little_ram():
+            return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
+
+        groups = [desktop, files, ram, run_programs, tasks, no_disk, text_mode,
+                  little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

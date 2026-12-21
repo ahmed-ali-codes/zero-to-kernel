@@ -7,8 +7,11 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 ## [Unreleased]
 
 ### Added
-- Desktop in 1024x768: windows you can move and close, taskbar, mouse pointer, Alt+Tab and Alt+F4.
-- Apps: Terminal, Files, Clock and Snake.
+- Desktop in 1024x768: windows you can move, resize, minimize and close, taskbar, mouse pointer, Alt+Tab and Alt+F4.
+- Apps: Terminal, Files, Notepad, Clock and Snake.
+- Copy and paste: select text in a terminal with the mouse, Ctrl+C and Ctrl+V.
+- Notepad: text editor in a window, with undo and mouse selection.
+- Sound on AC'97 cards: `play` for WAV files, `volume`, and sounds in Snake.
 - Programs can open windows, draw in them and receive keys and clicks.
 - Text mode as a second entry in the GRUB menu.
 - `exit` closes a shell and its window.
@@ -28,6 +31,8 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - MiniEdit: move the cursor with the arrow keys, insert and delete anywhere, status row with position and file size.
 
 ### Changed
+- The disk controller moves the data itself (DMA), and the FAT is kept in memory. Writing and checking 6 MB in QEMU takes about 0.05 s instead of 2 s.
+- Files opens text files in Notepad.
 - The shell and MiniEdit are normal programs outside the kernel. If the shell crashes, a new one starts.
 - `memo` shows RAM and heap use, `disk` shows the storage in use and its free space.
 - Paths may contain `.`, `..` and repeated slashes; `goto ..` works from `/root`.

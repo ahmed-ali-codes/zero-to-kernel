@@ -102,7 +102,7 @@ sequenceDiagram
 ### 5.2. PS/2 Keyboard Driver
 - Operates on hardware line **IRQ1** (vector 33).
 - Uses standard US QWERTY Scan Code Set 1 mapping.
-- Intercepts key-down and key-up events, updating Shift/Ctrl/CapsLock state, and passes keys to the desktop, or to the terminal in text mode.
+- Intercepts key-down and key-up events, updating Shift/Ctrl/Alt/CapsLock state, and passes keys to the desktop, or to the terminal in text mode.
 
 ### 5.3. PS/2 Mouse Driver
 - Operates on hardware line **IRQ12** (vector 44) through the secondary PS/2 controller port.
@@ -123,10 +123,18 @@ sequenceDiagram
 - Writes the ACPI soft-off value to the port used by QEMU (`0x604`), then the one used by VirtualBox (`0x4004`).
 - If neither works, the CPU is halted with a message.
 
----
-
 ### 5.7. Hard Disk
-- [ata.c](kernel/ata.c) uses the first hard disk on the two IDE channels, with 28-bit addresses and polling (PIO). It is simple but slow: the CPU copies all data itself. Between disk commands other programs get their turn.
+- [ata.c](kernel/ata.c) uses the first hard disk on the two IDE channels, with 28-bit addresses.
+- The disk controller moves the data itself (DMA) and sends IRQ 14 or 15 when it is done. Other programs run in the meantime.
+- After an error the drive is reset and the command repeated. If DMA keeps failing or the controller has none, the CPU moves the data (PIO), which is much slower.
+
+### 5.8. PCI
+- [pci.c](kernel/pci.c) finds devices by their class through ports `0xCF8` and `0xCFC`. The disk and sound drivers use it.
+
+### 5.9. Sound
+- [sound.c](kernel/sound.c) drives an AC'97 card at 48000 Hz, 16 bits, stereo. Without a card, programs get an error and go on.
+- The card reads a ring of 32 buffers of 21 ms each. The timer keeps three of them filled, so a sound starts after about 60 ms.
+- Up to 4 programs can play at once; their samples are added together.
 
 ---
 
@@ -136,6 +144,8 @@ sequenceDiagram
 
 - **FAT16** ([fat.c](kernel/fat.c)) if the disk holds that format. The whole disk is one filesystem, without a partition table. Long names are supported, upper and lower case count as the same, and Linux can read the disk. MiniOS never formats a disk.
 - **RAM** ([ramfs.c](kernel/ramfs.c)) otherwise. Files are lost at power off.
+
+The FAT is kept in memory, and neighbouring clusters are moved with one disk command.
 
 Only one task at a time may use the filesystem (`fs_lock`), because others run while the disk is busy.
 
@@ -156,8 +166,10 @@ Saving writes the new contents to free space first and then switches the file ov
 
 ## 8. Desktop
 
-- **Terminals** ([terminal.c](kernel/terminal.c)): each has 80 × 24 characters, 200 lines of scrollback and its own waiting keys. Keys go to its shell or to the program in its foreground. Ctrl+C ends that program.
+- **Terminals** ([terminal.c](kernel/terminal.c)): each starts with 80 × 24 characters and has 200 lines of scrollback and its own waiting keys. Resizing the window changes the number of characters. Keys go to its shell or to the program in its foreground. Ctrl+C ends that program, unless text is selected.
 - **Windows** ([window.c](kernel/window.c)): up to 16, at most 4 per program. A window shows a terminal or a picture. A program draws in its own memory and passes the result to the kernel, so it can never draw outside its window.
 - **Desktop** ([desktop.c](kernel/desktop.c)): interrupts only queue key presses and mouse movements. Task 0 handles the queue, sends events to the front window and draws what changed, at most 50 times per second.
+- **Resizing**: only windows whose program allows it. The program gets an event with the new size, then draws a new picture.
+- **Clipboard** ([clipboard.c](kernel/clipboard.c)): one text of up to 1 MB, kept in the kernel for all programs.
 - **Closing**: a program gets an event and decides itself. If it has not read that event when the close button is clicked again, it is stopped. Closing a terminal stops all programs in it.
 - **Little RAM**: if the desktop would leave less than 2 MB for programs, a single full-screen terminal is used instead.

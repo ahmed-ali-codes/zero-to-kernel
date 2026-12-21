@@ -9,7 +9,7 @@ Boots via GRUB 2 and runs in a virtual machine (QEMU).
 
 ---
 
-![The desktop with a terminal, the file manager, the clock and snake](docs/desktop.png)
+![The desktop with a terminal, the file manager, Notepad and Snake](docs/desktop.png)
 
 Text mode:
 
@@ -35,21 +35,23 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 |---|---|
 | Bootloader | GRUB 2 (Multiboot spec) |
 | Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
-| Desktop | Windows you can move and close, taskbar with clock, mouse pointer, up to 16 windows |
-| Apps | Terminal, Files, Clock, Snake |
+| Desktop | Windows you can move, resize, minimize and close, taskbar with clock, mouse pointer, up to 16 windows |
+| Apps | Terminal, Files, Notepad, Clock, Snake |
+| Clipboard | Copy and paste text between terminals and Notepad |
+| Sound | AC'97 sound card, several programs at a time; plays WAV files |
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 33 system calls, sources in `user/`; they can open windows |
-| Disk | IDE hard disk (PIO), first disk found; other programs run while it is busy |
+| Programs | ELF files loaded from `/bin`, 40 system calls, sources in `user/`; they can open windows |
+| Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
-| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl+C, Alt+Tab, Alt+F4, Numpad |
+| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl, Alt+Tab, Alt+F4, Numpad |
 | Mouse | IRQ12, PS/2 IntelliMouse, movement, left button, scroll wheel |
 | Shell | 40+ commands (calculator, passgen, todo manager, notes). A normal program: if it crashes, only its terminal starts a new one |
 | Text Editor | Fullscreen editor (`MiniEdit`) with arrow-key cursor movement; ESC saves |
 
-Known limits: paths up to 63 characters, no network, no sound, one user, one screen size, windows cannot be resized.
+Known limits: paths up to 63 characters, no network, one user, one screen size, no sound recording. Text in a terminal is not wrapped again when its window gets narrower.
 
 ---
 
@@ -66,7 +68,8 @@ MiniOS/
 │   ├── screen.c          ; Shows terminals as pixels or VGA text
 │   ├── gfx.c             ; Graphics screen
 │   ├── window.c          ; Windows and their events
-│   ├── desktop.c         ; Taskbar, mouse pointer, moving and closing windows
+│   ├── desktop.c         ; Taskbar, mouse pointer, moving and resizing windows
+│   ├── clipboard.c       ; Text for copy and paste
 │   ├── pmm.c             ; Page allocator (which RAM is free)
 │   ├── memory.c          ; Heap allocator
 │   ├── paging.c          ; Virtual memory, one address space per program
@@ -81,7 +84,9 @@ MiniOS/
 │   ├── power.c           ; Power off for QEMU and VirtualBox
 │   ├── keyboard.c        ; PS/2 keyboard IRQ1 driver
 │   ├── mouse.c           ; PS/2 IntelliMouse IRQ12 driver
+│   ├── pci.c             ; Finds devices on the PCI bus
 │   ├── ata.c             ; IDE hard disk driver
+│   ├── sound.c           ; AC'97 sound card driver
 │   ├── fat.c             ; FAT16 filesystem on the disk
 │   ├── ramfs.c           ; Filesystem in RAM, used without a disk
 │   └── filesystem.c      ; Common file functions on top of fat.c / ramfs.c
@@ -130,12 +135,26 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 ### Using the desktop
 
 - Open an app with its button at the bottom left.
-- Drag a window by its title bar. Close it with the red button or Alt+F4.
+- Drag a window by its title bar, or by its border to resize it. Snake has a fixed size.
+- Minimize a window with the button next to the red one. Its taskbar button brings it back.
+- Close a window with the red button or Alt+F4.
 - Switch windows with a click or Alt+Tab.
 - Scroll a terminal with the mouse wheel.
+- In a terminal, select text with the mouse. Ctrl+C copies it and Ctrl+V pastes. Without a selection, Ctrl+C stops the running program.
+- In Notepad: Ctrl+C, X, V, A, Z, S, O and N, or the buttons at the top. Select with the mouse or Shift+arrows.
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
-- In Files, double-click or Enter opens an item and Backspace goes up. Programs start, other files open in the editor.
+- In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, other files open in Notepad.
+
+### Sound
+
+`make run` finds the sound driver by itself: PulseAudio or PipeWire on Ubuntu, CoreAudio on macOS. Without one, MiniOS runs silently. To choose one yourself:
+
+```bash
+make run SOUND=alsa
+```
+
+Type `play` in MiniOS for a short tune, or `play song.wav` for a file you copied to its disk.
 
 ### Your disk
 
@@ -161,7 +180,7 @@ Not tested yet. VirtualBox needs the disk in its own format:
 VBoxManage convertfromraw disk/minios.img minios.vdi --format VDI
 ```
 
-Create a VM of type "Other/Unknown (32-bit)", attach `minios.vdi` to the **IDE** controller as primary master and `iso/minios.iso` as the CD drive, and boot from the CD. The mouse must be set to PS/2 (System > Motherboard > Pointing Device).
+Create a VM of type "Other/Unknown (32-bit)", attach `minios.vdi` to the **IDE** controller as primary master and `iso/minios.iso` as the CD drive, and boot from the CD. The mouse must be set to PS/2 (System > Motherboard > Pointing Device). For sound, choose the audio controller "ICH AC97".
 
 ### 3. Manual tool verification
 
@@ -235,6 +254,8 @@ whoiam        — prints current active user (root)
 rst           — triggers system soft reboot
 bye           — powers off the virtual machine
 exit          — closes this shell and its window
+play [file]   — play a WAV file, or a short tune
+volume [0-100]— show or set the volume
 disk          — where files are stored, size and free space
 dtree         — prints nested folder hierarchy visual tree
 ref [cmd]     — show help for one command
@@ -285,7 +306,10 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `hello [name]` | Says hello |
 | `counter [n]` | Counts to n, twice a second |
 | `guess` | Guess-the-number game |
-| `bigfile [file] [KB]` | Writes a large file and checks it |
+| `bigfile [file] [KB]` | Writes a large file, checks it and shows the speed |
+| `play [file.wav]` | Plays a WAV file (8 or 16 bits), or a short tune |
+| `volume [0-100]` | Shows or sets the volume |
+| `notepad [file]` | Text editor (window) |
 | `spin` | Never ends; shows that multitasking works |
 | `files` | File manager (window) |
 | `clock` | Clock and date in UTC (window) |
@@ -336,7 +360,7 @@ qemu-system-i386 -cdrom iso/minios.iso -d int,cpu_reset -no-reboot
 | v0.4 | Interactive shell with 4 commands |
 | v0.5 | Heap allocator (kmalloc/kfree) + `mem` |
 | v1.0 | In-memory filesystem + `create/write/read/ls` |
-| next | All RAM, disk, multitasking, memory protection, programs, desktop with apps |
+| next | All RAM, disk, multitasking, memory protection, programs, desktop with apps, sound |
 
 ---
 

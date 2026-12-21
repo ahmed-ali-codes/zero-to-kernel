@@ -177,6 +177,20 @@ void power_off(void);
 ```
 - **Description**: Powers off the virtual machine (QEMU or VirtualBox), or halts the CPU elsewhere. Never returns.
 
+### `pci_find` (`pci.h`)
+See [pci.h](include/pci.h): finds a device by its class, switches it on and tells its ports.
+
+### `sound_play` / `sound_volume` (`sound.h`)
+```c
+int sound_play(const int16_t *frames, uint32_t count);
+int sound_volume(int percent);
+```
+- **Description**: `sound_play` queues sound of the running task, at 48000 frames per second with a left and a right sample each. It waits while more than 170 ms are queued.
+- **Return**: `sound_play` returns `0`, `sound_volume` the volume. Both return `ERR_NO_SOUND` without a card.
+
+### `clipboard_set` / `clipboard_text` (`clipboard.h`)
+See [clipboard.h](include/clipboard.h): the text for copy and paste.
+
 ---
 
 ## 6. Tasks and Programs (`task.h`, `program.h`)
@@ -227,6 +241,9 @@ From [user/lib.h](user/lib.h):
 | `more_memory(bytes)` | New zeroed memory that stays until the program ends |
 | `start_program(path, line)`, `wait_for(id, result)`, `kill(id)` | Other programs |
 | `get_time(time)`, `get_system(info)` | Date and time (UTC), memory and disk |
+| `copy_text(...)`, `paste_text(...)` | The clipboard |
+| `beep(frequency, ms)`, `play(samples, frames)` | Sound; the program can go on while it is played |
+| `volume(percent)` | Set the volume; `-1` only returns it |
 | `power_off()`, `restart()` | The virtual machine |
 
 From [user/window.h](user/window.h):
@@ -235,9 +252,11 @@ From [user/window.h](user/window.h):
 |---|---|
 | `window_open(&w, title, width, height)` | Open a window; fails in text mode |
 | `window_show(&w)`, `window_show_part(&w, part)` | Show what was drawn on `w.surface` |
+| `window_resizable(&w, min_width, min_height)` | Let the user change the size |
+| `window_resized(&w, &event)` | Call it for `EVENT_RESIZE`, then draw everything again |
 | `next_event(&event, timeout_ms)` | `1` for an event, `0` after the time is over; `-1` waits forever |
 | `window_close(&w)` | Close it. Ending the program does the same |
 | `open_terminal(command)` | Open a terminal window that runs a command |
 | `draw_centered(...)`, `draw_button(...)` | Text in the middle of a rectangle, buttons |
 
-Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`.
+Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`, `EVENT_RESIZE`. The keys are in [keys.h](include/keys.h); with Ctrl, a letter comes as the small letter and `MOD_CTRL`.

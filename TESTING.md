@@ -19,7 +19,7 @@ Input Hardware   : PS/2 Keyboard and PS/2 IntelliMouse
 
 ### Automatic boot test
 
-`make test` boots the ISO in several virtual machines at once, types commands, uses the mouse and checks the replies and the screen. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking, Ctrl+C, windows, the apps, text mode and a machine with 8 MB of RAM, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
+`make test` boots the ISO in several virtual machines at once, types commands, uses the mouse and checks the replies and the screen. It covers files, reboots, running without a disk, 128 MB of RAM, crashing programs, multitasking, Ctrl+C, windows, copy and paste, the apps, sound (recorded and compared), text mode and a machine with 8 MB of RAM, and checks the disks with `fsck.fat`. It uses its own temporary disks, never yours. GitHub Actions runs it on every push. To cover a new command, add a test function to `tests/boot_test.py`.
 
 ---
 
@@ -105,9 +105,13 @@ Files must still be there after `bye` and another `make run`.
 ## 7. Desktop
 
 1. Drag the terminal by its title bar, also partly off the screen and back. Nothing may be left behind.
-2. Open Files, Clock and Snake from the taskbar. Alt+Tab switches between them, Alt+F4 closes the front one.
+2. Open Files, Notepad, Clock and Snake from the taskbar. Alt+Tab switches between them, Alt+F4 closes the front one.
 3. The clock shows the same time as `date`.
-4. In Files, make a folder, open it, go back up, and delete it. Double-click a text file: it opens in the editor.
+4. In Files, make a folder, open it, go back up, and delete it. Double-click a text file: it opens in Notepad.
 5. Run `crash window`. Its window must disappear and the desktop must keep working.
 6. Close a terminal in which `spin &` runs, then check with `tasks` in a new terminal that `spin` is gone.
 7. Boot "MiniOS v1.0 (text mode)" from the GRUB menu. The shell must work, and `clock` must report that there are no graphics.
+8. Resize a terminal, Files and Clock at each border and corner. Minimize a window and bring it back from the taskbar.
+9. Select text in a terminal, press Ctrl+C, and paste it in Notepad with Ctrl+V.
+10. Close Notepad with unsaved text: it must ask first.
+11. Run `play`. You must hear a short tune without clicks. `volume 20` makes it quieter.

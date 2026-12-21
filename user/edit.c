@@ -15,13 +15,6 @@
 #include "lib.h"
 
 /* --------------------------------------------------------------------------
- * Internal constants
- * -------------------------------------------------------------------------- */
-
-/* Width of the divider line (matches the 80-column VGA text mode width) */
-#define EDITOR_DIVIDER_WIDTH 80
-
-/* --------------------------------------------------------------------------
  * Internal state
  *
  * edit_buffer holds the file contents while the editor is running.
@@ -29,7 +22,8 @@
  * cursor is the index the next character is inserted at (0..edit_buffer_len).
  * text_top is the first screen row used for text, first_row the first text
  * row currently shown there (non-zero once the text is taller than the screen).
-  * -------------------------------------------------------------------------- */
+ * rows and cols are the size of the terminal.
+ * -------------------------------------------------------------------------- */
 static char *edit_buffer    = 0;
 static int  edit_buffer_len = 0;
 static int  edit_capacity   = 0;   /* size of edit_buffer */
@@ -37,9 +31,10 @@ static int  out_of_memory   = 0;   /* the last insert did not fit */
 static int  cursor    = 0;
 static int  text_top  = 0;
 static int  first_row = 0;
+static int  rows, cols;
 
 /* The last screen row shows the cursor position and file size */
-#define STATUS_ROW (SCREEN_ROWS - 1)
+#define STATUS_ROW (rows - 1)
 
 /* --------------------------------------------------------------------------
  * draw_editor_header
@@ -70,7 +65,7 @@ static void draw_editor_header(const char *filename)
 static void draw_editor_divider(void)
 {
     set_color(COLOR_DARK_GREY, COLOR_BLACK);
-    for (int i = 0; i < EDITOR_DIVIDER_WIDTH; i++) {
+    for (int i = 0; i < cols; i++) {
         print_char('-');
     }
     set_color(COLOR_WHITE, COLOR_BLACK);
@@ -81,11 +76,11 @@ static void draw_editor_divider(void)
  * advance / locate / index_at
  *
  * Convert between buffer indexes and text positions. A text row ends at a
- * newline or after SCREEN_COLS characters, whichever comes first.
+ * newline or after `cols` characters, whichever comes first.
  * -------------------------------------------------------------------------- */
 static void advance(char c, int *row, int *col)
 {
-    if (c == '\n' || ++(*col) >= SCREEN_COLS) {
+    if (c == '\n' || ++(*col) >= cols) {
         (*row)++;
         *col = 0;
     }
@@ -119,8 +114,8 @@ static int index_at(int row, int col)
  * -------------------------------------------------------------------------- */
 static void put_row(int row, char *line, int length)
 {
-    while (length < SCREEN_COLS) line[length++] = ' ';
-    put_at(row, 0, line, SCREEN_COLS);
+    while (length < cols) line[length++] = ' ';
+    put_at(row, 0, line, cols);
 }
 
 /* --------------------------------------------------------------------------
@@ -131,7 +126,7 @@ static void put_row(int row, char *line, int length)
  * -------------------------------------------------------------------------- */
 static void draw_status(int row, int col)
 {
-    char line[SCREEN_COLS + 1];
+    char line[MAX_COLS + 1];
     char number[16];
 
     strcpy(line, " Row ");
@@ -170,7 +165,7 @@ static void render(void)
         advance(edit_buffer[index++], &row, &col);
     }
     for (int r = 0; r < visible; r++) {
-        char line[SCREEN_COLS + 1];
+        char line[MAX_COLS + 1];
         int c = 0;
         while (index < edit_buffer_len && row == first_row + r) {
             char ch = edit_buffer[index++];
@@ -274,10 +269,12 @@ static void move_vertical(int direction)
 /* --------------------------------------------------------------------------
  * draw_screen
  *
- * Clears the screen and draws everything above the text.
+ * Clears the screen and draws everything above the text. Also called when the
+ * terminal has another size.
  * -------------------------------------------------------------------------- */
 static void draw_screen(const char *filename)
 {
+    get_size(&rows, &cols);
     clear_screen();
     draw_editor_header(filename);
     draw_editor_divider();
@@ -298,7 +295,7 @@ static int save(const char *filename)
     int old_cursor = cursor;
     cursor = edit_buffer_len;
     render();
-    char empty[SCREEN_COLS];
+    char empty[MAX_COLS];
     put_row(STATUS_ROW, empty, 0);
     print_char('\n');
     draw_editor_divider();
@@ -343,7 +340,9 @@ static void run_editor_input_loop(const char *filename)
             continue;
         }
 
-        if (key == KEY_BACKSPACE) {
+        if (key == KEY_RESIZE) {
+            draw_screen(filename);
+        } else if (key == KEY_BACKSPACE) {
             handle_backspace_key();
         } else if (key == KEY_ENTER) {
             insert_char('\n');

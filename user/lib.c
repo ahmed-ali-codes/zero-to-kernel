@@ -69,6 +69,12 @@ void get_cursor(int *row, int *col) {
     *col = at % 256;
 }
 
+void get_size(int *rows, int *cols) {
+    int size = CALL(SYS_TEXT_SIZE, 0, 0, 0, 0);
+    *rows = size / 256;
+    *cols = size % 256;
+}
+
 /* --------------------------------------------------------------------------
  * Printing and reading text
  * -------------------------------------------------------------------------- */

@@ -16,9 +16,8 @@
 #include "../include/string.h"
 #include "../include/syscall.h"
 
-/* The terminal is always this large */
-#define SCREEN_COLS  80
-#define SCREEN_ROWS  24
+/* The most columns a terminal can have */
+#define MAX_COLS  128
 
 /* Running */
 void     exit(int code) __attribute__((noreturn));
@@ -37,6 +36,8 @@ const char *error_text(int error);
 /* Terminal */
 int      read_key(void);                         /* fails in the background */
 int      read_line(char *buffer, size_t size);   /* returns the length */
+void     get_size(int *rows, int *cols);         /* of the terminal. Full-screen programs
+                                                   read KEY_RESIZE when it changes */
 void     clear_screen(void);
 void     set_color(vga_color_t text, vga_color_t background);
 void     move_cursor(int row, int col);

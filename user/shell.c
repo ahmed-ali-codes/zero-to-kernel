@@ -200,122 +200,66 @@ static char *mini_strstr(const char *haystack, const char *needle) {
   return NULL;
 }
 
+/* Move the cursor back by some characters, or forward if negative. The text
+ * may take up more than one row. */
+static void cursor_back(int count) {
+  int rows, cols, row, col;
+  get_size(&rows, &cols);
+  get_cursor(&row, &col);
+  int at = row * cols + col - count;
+  if (at < 0) at = 0;
+  move_cursor(at / cols, at % cols);
+}
+
 static void shell_readline(char *buf, size_t len) {
   int line_len = 0;
   int cursor_pos = 0;
   int history_idx = history_count;
-  
+
   buf[0] = '\0';
-  
+
   while (1) {
     int c = read_key();
     if (c < 0) exit(1); /* no keyboard: started in the background */
 
     if (c == KEY_ENTER) {
-      while (cursor_pos < line_len) {
-        print_char(buf[cursor_pos]);
-        cursor_pos++;
-      }
+      print(buf + cursor_pos);
       print_char('\n');
-      buf[line_len] = '\0';
-      break;
-    } else if (c == 8 || c == 127) { /* Backspace */
-      if (cursor_pos > 0) {
-        cursor_pos--;
-        line_len--;
-        for (int i = cursor_pos; i < line_len; i++) {
-          buf[i] = buf[i+1];
-        }
-        buf[line_len] = '\0';
-        
-        print_char(8);
-        int save_r, save_c;
-        get_cursor(&save_r, &save_c);
-        
-        for (int i = cursor_pos; i < line_len; i++) {
-          print_char(buf[i]);
-        }
-        print_char(' ');
-        
-        move_cursor(save_r, save_c);
-      }
+      return;
+    } else if (c == KEY_BACKSPACE) {
+      if (cursor_pos == 0) continue;
+      for (int i = --cursor_pos; i < line_len; i++) buf[i] = buf[i + 1];
+      line_len--;
+      print_char('\b');
+      print(buf + cursor_pos);
+      print_char(' ');
+      cursor_back(line_len + 1 - cursor_pos);
     } else if (c == KEY_LEFT_ARROW) {
-      if (cursor_pos > 0) {
-        cursor_pos--;
-        int r, c_col;
-        get_cursor(&r, &c_col);
-        if (c_col > 0) c_col--;
-        else if (r > 0) { r--; c_col = 79; }
-        move_cursor(r, c_col);
-      }
+      if (cursor_pos == 0) continue;
+      cursor_pos--;
+      cursor_back(1);
     } else if (c == KEY_RIGHT_ARROW) {
-      if (cursor_pos < line_len) {
-        int r, c_col;
-        get_cursor(&r, &c_col);
-        if (c_col < 79) c_col++;
-        else { r++; c_col = 0; }
-        move_cursor(r, c_col);
-        cursor_pos++;
-      }
-    } else if (c == KEY_UP_ARROW) {
-      if (history_idx > 0) {
-        history_idx--;
-        goto load_history;
-      }
-    } else if (c == KEY_DOWN_ARROW) {
-      if (history_idx < history_count) {
-        history_idx++;
-        goto load_history;
-      }
-    } else if (c >= 32 && c < 127) {
-      if (line_len < (int)len - 1) {
-        for (int i = line_len; i > cursor_pos; i--) {
-          buf[i] = buf[i-1];
-        }
-        buf[cursor_pos] = c;
-        line_len++;
-        buf[line_len] = '\0';
-        
-        int save_r, save_c;
-        get_cursor(&save_r, &save_c);
-        
-        for (int i = cursor_pos; i < line_len; i++) {
-          print_char(buf[i]);
-        }
-        
-        cursor_pos++;
-        save_c++;
-        if (save_c >= 80) { save_c = 0; save_r++; }
-        if (save_r >= 24) { save_r = 23; } /* Simple cap for scroll */
-        move_cursor(save_r, save_c);
-      }
-    }
-    continue;
+      if (cursor_pos == line_len) continue;
+      cursor_pos++;
+      cursor_back(-1);
+    } else if (c == KEY_UP_ARROW || c == KEY_DOWN_ARROW) {
+      int wanted = history_idx + (c == KEY_UP_ARROW ? -1 : 1);
+      if (wanted < 0 || wanted > history_count) continue;
+      history_idx = wanted;
 
-  load_history:
-    {
-      int r, c_col;
-      get_cursor(&r, &c_col);
-      for (int i = 0; i < cursor_pos; i++) {
-        if (c_col > 0) c_col--;
-        else if (r > 0) { r--; c_col = 79; }
-      }
-      move_cursor(r, c_col);
-      
+      cursor_back(cursor_pos);
       for (int i = 0; i < line_len; i++) print_char(' ');
-      move_cursor(r, c_col);
-      
-      if (history_idx == history_count) {
-        buf[0] = '\0';
-        line_len = 0;
-        cursor_pos = 0;
-      } else {
-        strncpy(buf, shell_history[history_idx], len - 1);
-        buf[len - 1] = '\0';
-        line_len = strlen(buf);
-        cursor_pos = line_len;
-        print(buf);
-      }
+      cursor_back(line_len);
+      strncpy(buf, wanted == history_count ? "" : shell_history[wanted], len - 1);
+      buf[len - 1] = '\0';
+      line_len = cursor_pos = strlen(buf);
+      print(buf);
+    } else if (c >= 32 && c < 127 && line_len < (int)len - 1) {
+      for (int i = ++line_len; i > cursor_pos; i--) buf[i] = buf[i - 1];
+      buf[cursor_pos] = (char)c;
+      print(buf + cursor_pos);
+      cursor_pos++;
+      cursor_back(line_len - cursor_pos);
     }
   }
 }

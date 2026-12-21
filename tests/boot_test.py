@@ -336,8 +336,10 @@ def test_crashing_programs(vm):
 
 
 def test_multitasking(vm):
-    expect(vm.run("spin &"), "[2] spin started")
-    vm.wait_for("Spinning.*\n")
+    text = vm.run("spin &")
+    expect(text, "[2] spin started")
+    if "Spinning" not in text:                      # it may be faster than the shell
+        vm.wait_for("Spinning.*\n")
     expect(vm.run("counter 4 &"), "[3] counter started")
     # The shell answers while both run, and the counter gets its turns. Its
     # output can end up in the middle of what is typed.

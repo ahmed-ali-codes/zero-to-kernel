@@ -2,8 +2,9 @@
  * include/task.h — Multitasking Interface
  *
  * Purpose : Runs several programs at once by switching between them on every
- *           timer tick. Task 0 is the kernel itself, which starts the shell
- *           and cleans up; all other tasks are programs.
+ *           timer tick. Task 0 is the kernel itself: it runs the desktop,
+ *           starts the shell and cleans up. It goes first whenever it has
+ *           something to do. All other tasks are programs.
  *
  * A program can be interrupted at any point. Kernel code is never switched
  * away from unless it calls one of the waiting functions below, so kernel
@@ -55,6 +56,9 @@ void task_breathe(void);
 void task_wait(const void *event);
 void task_wake(const void *event);
 
+/* The same, but at most until the clock reaches `tick` */
+void task_wait_until(const void *event, uint32_t tick);
+
 /* End the running program because of a CPU exception */
 void task_crash(const char *reason, uint32_t address) __attribute__((noreturn));
 
@@ -75,6 +79,16 @@ void task_wait_for_any(void);
 
 /* Ask a program to stop. Returns 0, or -1 if there is no such program. */
 int task_kill(int id);
+
+/* The terminal that the running task prints to; NULL for none */
+void task_set_terminal(terminal_t *terminal);
+
+/* For closing a terminal: stop its programs, see whether they are gone */
+void task_kill_users_of(const terminal_t *terminal);
+int  task_uses_terminal(const terminal_t *terminal);
+
+/* Make a task a child of task 0 */
+void task_give_to_kernel(int id);
 
 /* Describe up to `max` tasks. Returns how many there are. */
 int task_list(task_info_t *out, int max);

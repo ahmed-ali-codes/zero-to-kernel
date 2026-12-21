@@ -7,6 +7,7 @@
  * ============================================================================ */
 
 #include "../include/screen.h"
+#include "../include/desktop.h"
 #include "../include/gfx.h"
 #include "../include/pic.h"
 
@@ -87,6 +88,10 @@ void screen_init(void) {
 }
 
 void screen_update(terminal_t *t) {
+    if (desktop_is_on()) {
+        desktop_terminal_changed();
+        return;
+    }
     if (t != &boot_terminal) return;
     if (gfx_width()) update_pixels(t); else update_text(t);
     t->dirty_first = TERMINAL_ROWS;
@@ -94,5 +99,6 @@ void screen_update(terminal_t *t) {
 }
 
 void screen_emergency(void) {
+    desktop_stop();
     show_all();
 }

@@ -1306,104 +1306,124 @@ static void cmd_sysinfo(void) {
 }
 
 /* --------------------------------------------------------------------------
- * Shell main loop
+ * Running a line and main loop
  * -------------------------------------------------------------------------- */
-int main(void) {
+static void add_to_history(const char *line) {
+  if (history_count < HISTORY_MAX) {
+    strncpy(shell_history[history_count], line, INPUT_MAX - 1);
+    shell_history[history_count][INPUT_MAX - 1] = '\0';
+    history_count++;
+  } else {
+    for (int i = 1; i < HISTORY_MAX; i++) {
+      strcpy(shell_history[i - 1], shell_history[i]);
+    }
+    strncpy(shell_history[HISTORY_MAX - 1], line, INPUT_MAX - 1);
+    shell_history[HISTORY_MAX - 1][INPUT_MAX - 1] = '\0';
+  }
+}
+
+/* Returns 1 if the shell should end */
+static int run_line(const char *line) {
+  add_to_history(line);
+  total_commands_run++;
+
+  char cmd[64];
+  const char *arg = "";
+  const char *space = strchr(line, ' ');
+  if (space) {
+    size_t cmd_len = (size_t)(space - line);
+    if (cmd_len >= sizeof(cmd))
+      cmd_len = sizeof(cmd) - 1;
+    strncpy(cmd, line, cmd_len);
+    cmd[cmd_len] = '\0';
+    arg = skip_spaces(space + 1);
+  } else {
+    strncpy(cmd, line, sizeof(cmd) - 1);
+    cmd[sizeof(cmd) - 1] = '\0';
+  }
+
+  /* Dispatch */
+  if (strcmp(cmd, "cmds") == 0) cmd_cmds();
+  else if (strcmp(cmd, "osinfo") == 0) cmd_osinfo();
+  else if (strcmp(cmd, "cls") == 0) clear_screen();
+  else if (strcmp(cmd, "wrt") == 0) cmd_wrt(arg);
+  else if (strcmp(cmd, "memo") == 0) cmd_memo();
+  else if (strcmp(cmd, "new") == 0) cmd_new(arg);
+  else if (strcmp(cmd, "write") == 0) cmd_write(arg);
+  else if (strcmp(cmd, "see") == 0) cmd_see(arg);
+  else if (strcmp(cmd, "laf") == 0) cmd_laf();
+  else if (strcmp(cmd, "date") == 0) cmd_date();
+  else if (strcmp(cmd, "alive") == 0 || strcmp(cmd, "uptime") == 0) cmd_alive();
+  else if (strcmp(cmd, "calc") == 0) cmd_calc(arg);
+  else if (strcmp(cmd, "color") == 0) cmd_color(arg);
+  else if (strcmp(cmd, "history") == 0) cmd_show_history();
+  else if (strcmp(cmd, "todo") == 0) cmd_todo(arg);
+  else if (strcmp(cmd, "passgen") == 0) cmd_passgen(arg);
+  else if (strcmp(cmd, "notes") == 0) cmd_notes(arg);
+  else if (strcmp(cmd, "fm") == 0) cmd_fm();
+  else if (strcmp(cmd, "sysinfo") == 0) cmd_sysinfo();
+  else if (strcmp(cmd, "del") == 0) cmd_del(arg);
+  else if (strcmp(cmd, "cpy") == 0) cmd_cpy(arg);
+  else if (strcmp(cmd, "mov") == 0) cmd_mov(arg);
+  else if (strcmp(cmd, "rename") == 0) cmd_rename(arg);
+  else if (strcmp(cmd, "look") == 0) cmd_look(arg);
+  else if (strcmp(cmd, "wdir") == 0) cmd_wdir();
+  else if (strcmp(cmd, "goto") == 0) cmd_goto(arg);
+  else if (strcmp(cmd, "mkd") == 0) cmd_mkd(arg);
+  else if (strcmp(cmd, "deld") == 0) cmd_deld(arg);
+  else if (strcmp(cmd, "dtree") == 0) cmd_dtree();
+  else if (strcmp(cmd, "whoiam") == 0) cmd_whoiam();
+  else if (strcmp(cmd, "rst") == 0) cmd_rst();
+  else if (strcmp(cmd, "bye") == 0) cmd_bye();
+  else if (strcmp(cmd, "disk") == 0) cmd_disk();
+  else if (strcmp(cmd, "hunt") == 0) cmd_hunt(arg);
+  else if (strcmp(cmd, "cnt") == 0) cmd_cnt(arg);
+  else if (strcmp(cmd, "top") == 0) cmd_top(arg);
+  else if (strcmp(cmd, "btm") == 0) cmd_btm(arg);
+  else if (strcmp(cmd, "flip") == 0) cmd_flip();
+  else if (strcmp(cmd, "dice") == 0) cmd_dice();
+  else if (strcmp(cmd, "splash") == 0) cmd_splash();
+  else if (strcmp(cmd, "ver") == 0) cmd_ver();
+  else if (strcmp(cmd, "ref") == 0) cmd_ref(arg);
+  else if (strcmp(cmd, "run") == 0) cmd_run(arg);
+  else if (strcmp(cmd, "tasks") == 0) cmd_tasks();
+  else if (strcmp(cmd, "kill") == 0) cmd_kill(arg);
+  else if (strcmp(cmd, "exit") == 0) return 1;
+  else if (run_program(line) < 0) {
+    set_color(COLOR_LIGHT_RED, COLOR_BLACK);
+    printf("\nUnknown command: '%s'\n", cmd);
+    print("Type 'cmds' for a list of commands.\n");
+    set_color(shell_text_color, COLOR_BLACK);
+  }
+  return 0;
+}
+
+/* Take away spaces at both ends */
+static const char *trim(char *line) {
+  for (int n = strlen(line); n > 0 && line[n - 1] == ' '; n--) line[n - 1] = '\0';
+  return skip_spaces(line);
+}
+
+/* shell [command] — the command is run first, as if it had been typed */
+int main(int argc, char **argv) {
   set_color(shell_text_color, COLOR_BLACK);
+  input_buf[0] = '\0';
+  for (int i = 1; i < argc && strlen(input_buf) + strlen(argv[i]) + 2 < INPUT_MAX; i++) {
+    if (i > 1) strcat(input_buf, " ");
+    strcat(input_buf, argv[i]);
+  }
+  if (input_buf[0]) {
+    print_prompt();
+    printf("%s\n", input_buf);
+    if (run_line(input_buf)) return 0;
+  }
 
   while (1) {
     clean_up();
     print_prompt();
     shell_readline(input_buf, INPUT_MAX);
-    for (int n = strlen(input_buf); n > 0 && input_buf[n - 1] == ' '; n--)
-      input_buf[n - 1] = '\0';
-
-    const char *line = skip_spaces(input_buf);
-    if (*line == '\0')
-      continue;
-
-    /* Add to history */
-    if (history_count < HISTORY_MAX) {
-      strncpy(shell_history[history_count], line, INPUT_MAX - 1);
-      shell_history[history_count][INPUT_MAX - 1] = '\0';
-      history_count++;
-    } else {
-      for (int i = 1; i < HISTORY_MAX; i++) {
-        strcpy(shell_history[i - 1], shell_history[i]);
-      }
-      strncpy(shell_history[HISTORY_MAX - 1], line, INPUT_MAX - 1);
-      shell_history[HISTORY_MAX - 1][INPUT_MAX - 1] = '\0';
-    }
-    total_commands_run++;
     clean_up();
-
-    char cmd[64];
-    const char *arg = "";
-    const char *space = strchr(line, ' ');
-    if (space) {
-      size_t cmd_len = (size_t)(space - line);
-      if (cmd_len >= sizeof(cmd))
-        cmd_len = sizeof(cmd) - 1;
-      strncpy(cmd, line, cmd_len);
-      cmd[cmd_len] = '\0';
-      arg = skip_spaces(space + 1);
-    } else {
-      strncpy(cmd, line, sizeof(cmd) - 1);
-      cmd[sizeof(cmd) - 1] = '\0';
-    }
-
-    /* Dispatch */
-    if (strcmp(cmd, "cmds") == 0) cmd_cmds();
-    else if (strcmp(cmd, "osinfo") == 0) cmd_osinfo();
-    else if (strcmp(cmd, "cls") == 0) clear_screen();
-    else if (strcmp(cmd, "wrt") == 0) cmd_wrt(arg);
-    else if (strcmp(cmd, "memo") == 0) cmd_memo();
-    else if (strcmp(cmd, "new") == 0) cmd_new(arg);
-    else if (strcmp(cmd, "write") == 0) cmd_write(arg);
-    else if (strcmp(cmd, "see") == 0) cmd_see(arg);
-    else if (strcmp(cmd, "laf") == 0) cmd_laf();
-    else if (strcmp(cmd, "date") == 0) cmd_date();
-    else if (strcmp(cmd, "alive") == 0 || strcmp(cmd, "uptime") == 0) cmd_alive();
-    else if (strcmp(cmd, "calc") == 0) cmd_calc(arg);
-    else if (strcmp(cmd, "color") == 0) cmd_color(arg);
-    else if (strcmp(cmd, "history") == 0) cmd_show_history();
-    else if (strcmp(cmd, "todo") == 0) cmd_todo(arg);
-    else if (strcmp(cmd, "passgen") == 0) cmd_passgen(arg);
-    else if (strcmp(cmd, "notes") == 0) cmd_notes(arg);
-    else if (strcmp(cmd, "fm") == 0) cmd_fm();
-    else if (strcmp(cmd, "sysinfo") == 0) cmd_sysinfo();
-    else if (strcmp(cmd, "del") == 0) cmd_del(arg);
-    else if (strcmp(cmd, "cpy") == 0) cmd_cpy(arg);
-    else if (strcmp(cmd, "mov") == 0) cmd_mov(arg);
-    else if (strcmp(cmd, "rename") == 0) cmd_rename(arg);
-    else if (strcmp(cmd, "look") == 0) cmd_look(arg);
-    else if (strcmp(cmd, "wdir") == 0) cmd_wdir();
-    else if (strcmp(cmd, "goto") == 0) cmd_goto(arg);
-    else if (strcmp(cmd, "mkd") == 0) cmd_mkd(arg);
-    else if (strcmp(cmd, "deld") == 0) cmd_deld(arg);
-    else if (strcmp(cmd, "dtree") == 0) cmd_dtree();
-    else if (strcmp(cmd, "whoiam") == 0) cmd_whoiam();
-    else if (strcmp(cmd, "rst") == 0) cmd_rst();
-    else if (strcmp(cmd, "bye") == 0) cmd_bye();
-    else if (strcmp(cmd, "disk") == 0) cmd_disk();
-    else if (strcmp(cmd, "hunt") == 0) cmd_hunt(arg);
-    else if (strcmp(cmd, "cnt") == 0) cmd_cnt(arg);
-    else if (strcmp(cmd, "top") == 0) cmd_top(arg);
-    else if (strcmp(cmd, "btm") == 0) cmd_btm(arg);
-    else if (strcmp(cmd, "flip") == 0) cmd_flip();
-    else if (strcmp(cmd, "dice") == 0) cmd_dice();
-    else if (strcmp(cmd, "splash") == 0) cmd_splash();
-    else if (strcmp(cmd, "ver") == 0) cmd_ver();
-    else if (strcmp(cmd, "ref") == 0) cmd_ref(arg);
-    else if (strcmp(cmd, "run") == 0) cmd_run(arg);
-    else if (strcmp(cmd, "tasks") == 0) cmd_tasks();
-    else if (strcmp(cmd, "kill") == 0) cmd_kill(arg);
-    else if (strcmp(cmd, "exit") == 0) return 0;
-    else if (run_program(line) < 0) {
-      set_color(COLOR_LIGHT_RED, COLOR_BLACK);
-      printf("\nUnknown command: '%s'\n", cmd);
-      print("Type 'cmds' for a list of commands.\n");
-      set_color(shell_text_color, COLOR_BLACK);
-    }
+    const char *line = trim(input_buf);
+    if (*line && run_line(line)) return 0;
   }
 }

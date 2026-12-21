@@ -6,7 +6,7 @@
 #define KEYBOARD_H
 
 /* Install the keyboard IRQ handler (call after IDT + PIC are ready). Key
- * presses go to terminal_key(). */
+ * presses go to desktop_key(). */
 void keyboard_install(void);
 
 #endif /* KEYBOARD_H */

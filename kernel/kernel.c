@@ -14,7 +14,8 @@
  *   6. Tasks             — the scheduler and system calls
  *   7. Timer, keyboard and mouse drivers
  *   8. Filesystem        — on the disk, or in RAM if there is none
- *   9. Shell             — a program; started again whenever it ends
+ *   9. Desktop           — with the shell in a window; without graphics, only
+ *                          the shell
  * ============================================================================ */
 
 #include "../include/terminal.h"
@@ -23,6 +24,7 @@
 #include "../include/paging.h"
 #include "../include/gfx.h"
 #include "../include/screen.h"
+#include "../include/desktop.h"
 #include "../include/program.h"
 #include "../include/task.h"
 #include "../include/gdt.h"
@@ -69,11 +71,11 @@ static void ok(const char *name) {
 }
 
 /* --------------------------------------------------------------------------
- * Keep a shell running and release tasks that nobody else waits for
+ * Without a desktop: keep a shell running and release tasks that nobody else waits for
  * -------------------------------------------------------------------------- */
 static void run_shell(void) {
     for (;;) {
-        int shell = program_start_shell(&boot_terminal);
+        int shell = program_start_shell(&boot_terminal, "");
         if (shell < 0) {
             terminal_emergency();
             terminal_writestring("Could not start the shell. System halted.\n");
@@ -162,7 +164,8 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     terminal_writestring(" Boot complete. Type 'cmds' for available commands.\n");
     terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
 
-    /* 11. Shell — from here on interrupts are welcome */
+    /* 11. Desktop or shell — from here on interrupts are welcome */
     __asm__ volatile ("sti");
+    desktop_run();                /* returns if there are no graphics */
     run_shell();
 }

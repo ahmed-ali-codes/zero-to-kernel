@@ -8,6 +8,7 @@
  * ============================================================================ */
 
 #include "../include/task.h"
+#include "../include/desktop.h"
 #include "../include/gdt.h"
 #include "../include/memory.h"
 #include "../include/paging.h"
@@ -15,6 +16,7 @@
 #include "../include/terminal.h"
 #include "../include/syscall.h"
 #include "../include/timer.h"
+#include "../include/window.h"
 
 #define KERNEL_STACK_PAGES  4
 #define STACK_MARK          0x4B415453u  /* at the far end of each stack */
@@ -36,6 +38,7 @@ typedef struct {
     const void *event;            /* what a WAITING task waits for */
     uint32_t    since;            /* tick at which its turn started */
     uint32_t    wake_at;          /* tick that ends SLEEPING */
+    int         timed;            /* WAITING also ends at that tick */
     int         killed;           /* must end before returning to user mode */
     int         crashed;
     int         exit_code;
@@ -53,6 +56,7 @@ extern void interrupt_return(void);
  * Switching
  * -------------------------------------------------------------------------- */
 static int next_ready(void) {
+    if (current != 0 && tasks[0].state == READY) return 0;
     for (int i = 1; i <= TASK_MAX; i++) {
         int id = (current + i) % TASK_MAX;
         if (tasks[id].state == READY) return id;
@@ -139,6 +143,8 @@ int task_create(const char *name, const char *cwd, terminal_t *terminal,
 void task_exit(int code) {
     interrupts_off();
     terminal_hold(0);
+    window_close_all_of(current);
+    desktop_task_ended();
     for (int i = 1; i < TASK_MAX; i++) {
         if (tasks[i].state != UNUSED && tasks[i].parent == current) tasks[i].parent = 0;
     }
@@ -156,6 +162,12 @@ void task_crash(const char *reason, uint32_t address) {
     if (!t->killed) {
         t->crashed = 1;
         terminal_printf("\n%s crashed: %s (address 0x%x)\n", t->name, reason, address);
+        if (!t->terminal) {
+            char text[TASK_NAME_MAX + 16];
+            strcpy(text, t->name);
+            strcat(text, " crashed.");
+            desktop_notice(text);
+        }
     }
     task_exit(-1);
 }
@@ -246,6 +258,14 @@ void task_breathe(void) {
 
 void task_wait(const void *event) {
     tasks[current].event = event;
+    tasks[current].timed = 0;
+    block(WAITING);
+}
+
+void task_wait_until(const void *event, uint32_t tick) {
+    tasks[current].event   = event;
+    tasks[current].timed   = 1;
+    tasks[current].wake_at = tick;
     block(WAITING);
 }
 
@@ -274,6 +294,22 @@ terminal_t *task_terminal(void)      { return tasks[current].terminal; }
 
 void task_set_cwd(const char *path)  { strcpy(tasks[current].cwd, path); }
 
+void task_set_terminal(terminal_t *t) { tasks[current].terminal = t; }
+void task_give_to_kernel(int id)      { tasks[id].parent = 0; }
+
+void task_kill_users_of(const terminal_t *terminal) {
+    for (int id = 1; id < TASK_MAX; id++) {
+        if (tasks[id].terminal == terminal) task_kill(id);
+    }
+}
+
+int task_uses_terminal(const terminal_t *terminal) {
+    for (int id = 1; id < TASK_MAX; id++) {
+        if (tasks[id].state != UNUSED && tasks[id].terminal == terminal) return 1;
+    }
+    return 0;
+}
+
 int task_list(task_info_t *out, int max) {
     static const task_status_t status[] = {
         [READY] = TASK_READY, [WAITING] = TASK_WAITING,
@@ -297,7 +333,8 @@ int task_list(task_info_t *out, int max) {
  * -------------------------------------------------------------------------- */
 void task_tick(uint32_t now) {
     for (int i = 0; i < TASK_MAX; i++) {
-        if (tasks[i].state == SLEEPING && (int32_t)(now - tasks[i].wake_at) >= 0) {
+        int timed = tasks[i].state == SLEEPING || (tasks[i].state == WAITING && tasks[i].timed);
+        if (timed && (int32_t)(now - tasks[i].wake_at) >= 0) {
             tasks[i].state = READY;
         }
     }
@@ -307,6 +344,6 @@ void task_tick(uint32_t now) {
  * here; see task.h. */
 void task_before_return(registers_t *regs, int switch_task) {
     if ((regs->cs & 3) == 0) return;       /* interrupted the kernel */
-    if (switch_task) task_yield();
+    if (switch_task || tasks[0].state == READY) task_yield();
     if (tasks[current].killed) task_exit(-1);
 }

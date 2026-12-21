@@ -1,15 +1,16 @@
 /* ============================================================================
  * kernel/mouse.c — PS/2 Mouse Driver with IntelliMouse Extensions
  *
- * Purpose : Handles PS/2 mouse input on IRQ12. Specifically activates the
- *           scroll wheel (Z-axis) via a magic init sequence. When the wheel
- *           is scrolled, it triggers the terminal scrolling functions.
+ * Purpose : Handles PS/2 mouse input on IRQ12 and passes movements, clicks
+ *           and the scroll wheel on to the desktop. The wheel has to be
+ *           activated by a magic init sequence.
  * ============================================================================ */
 
 #include "../include/mouse.h"
 #include "../include/pic.h"
 #include "../include/idt.h"
-#include "../include/terminal.h"
+#include "../include/desktop.h"
+#include "../include/timer.h"
 
 static void mouse_wait(uint8_t type) {
     int timeout = 100000;
@@ -41,6 +42,14 @@ static void mouse_write_ack(uint8_t data) {
     mouse_read(); /* Read ACK 0xFA */
 }
 
+/* Bits in the first byte of a packet */
+#define PACKET_LEFT_BUTTON  0x01
+#define PACKET_ALWAYS_SET   0x08
+#define PACKET_X_NEGATIVE   0x10
+#define PACKET_Y_NEGATIVE   0x20
+#define PACKET_OVERFLOW     0xC0
+#define PACKET_TICKS        10
+
 static uint8_t mouse_cycle = 0;
 static uint8_t mouse_packet[4];
 static uint8_t mouse_packet_size = 3; /* Defaults to 3 unless IntelliMouse is verified */
@@ -54,25 +63,27 @@ static void mouse_irq_handler(registers_t *regs) {
     
     uint8_t data = inb(0x60);
 
+    /* The bytes of a packet follow each other quickly. After a pause, this is
+     * the first one of a new packet, even if we lost some of the last one. */
+    static uint32_t last_byte = 0;
+    uint32_t now = timer_get_ticks();
+    if (now - last_byte > PACKET_TICKS) mouse_cycle = 0;
+    last_byte = now;
+
     /* Sync check */
-    if (mouse_cycle == 0 && !(data & 0x08)) return;
+    if (mouse_cycle == 0 && !(data & PACKET_ALWAYS_SET)) return;
 
-    mouse_packet[mouse_cycle] = data;
-    mouse_cycle++;
+    mouse_packet[mouse_cycle++] = data;
+    if (mouse_cycle < mouse_packet_size) return;
+    mouse_cycle = 0;
 
-    if (mouse_cycle == mouse_packet_size) {
-        mouse_cycle = 0;
-        
-        if (mouse_packet_size == 4) {
-            /* Z-axis is in the 4th byte. Positive = scroll down, negative = scroll up */
-            int8_t z = (int8_t)mouse_packet[3];
-            if (z > 0) {
-                terminal_scroll(&boot_terminal, -3);
-            } else if (z < 0) {
-                terminal_scroll(&boot_terminal, 3);
-            }
-        }
-    }
+    uint8_t flags = mouse_packet[0];
+    int dx = mouse_packet[1] - ((flags & PACKET_X_NEGATIVE) ? 256 : 0);
+    int dy = mouse_packet[2] - ((flags & PACKET_Y_NEGATIVE) ? 256 : 0);
+    if (flags & PACKET_OVERFLOW) dx = dy = 0;
+    /* The mouse counts upwards, the screen downwards */
+    desktop_mouse(dx, -dy, mouse_packet_size == 4 ? (int8_t)mouse_packet[3] : 0,
+                  flags & PACKET_LEFT_BUTTON);
 }
 
 void mouse_install(void) {

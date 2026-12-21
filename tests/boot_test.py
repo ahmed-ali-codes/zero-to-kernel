@@ -282,9 +282,6 @@ def test_shell_restart(vm):
     vm.wait_for("Starting a new shell.")
     vm.wait_for(re.escape(PROMPT))
     expect(vm.run("calc 1 + 1"), "Result: 2")
-    vm.type("exit\n")
-    vm.wait_for("Starting a new shell.")
-    vm.wait_for(re.escape(PROMPT))
     expect(vm.run("crash null"), "crash crashed: ")
 
 

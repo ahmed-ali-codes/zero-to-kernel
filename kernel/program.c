@@ -166,11 +166,22 @@ int program_start(const char *path, const char *line, const char *cwd, terminal_
     return b ? start(name, b->data, b->size, line, cwd, terminal) : size;
 }
 
-int program_start_shell(terminal_t *terminal) {
+int program_start_shell(terminal_t *terminal, const char *command) {
+    char line[LINE_MAX] = "shell ";
+    strncat(line, command, sizeof(line) - strlen(line) - 1);
+
     const builtin_t *b = find_builtin("shell");
-    int id = start("shell", b->data, b->size, "shell", "/root", terminal);
-    if (id > 0) terminal->shell = terminal->foreground = id;
+    int id = start("shell", b->data, b->size, line, "/root", terminal);
+    if (id > 0) {
+        terminal->shell = terminal->foreground = id;
+        task_give_to_kernel(id);
+    }
     return id;
+}
+
+int program_start_builtin(const char *name) {
+    const builtin_t *b = find_builtin(name);
+    return b ? start(name, b->data, b->size, name, "/root", 0) : ERR_NOT_FOUND;
 }
 
 void program_copy_builtins(void) {

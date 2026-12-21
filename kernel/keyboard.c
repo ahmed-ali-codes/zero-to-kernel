@@ -2,14 +2,14 @@
  * kernel/keyboard.c — PS/2 Keyboard Driver (IRQ1)
  *
  * Purpose : Turns the scan codes that arrive with IRQ1 into characters, using
- *           a US QWERTY table, and hands them to the terminal.
+ *           a US QWERTY table, and hands them to the desktop.
  * ============================================================================ */
 
 #include "../include/keyboard.h"
+#include "../include/desktop.h"
 #include "../include/idt.h"
 #include "../include/keys.h"
 #include "../include/pic.h"
-#include "../include/terminal.h"
 
 /* --------------------------------------------------------------------------
  * Keyboard I/O port
@@ -60,6 +60,11 @@ static const char scancode_map_upper[128] = {
 #define SCANCODE_CTRL_UP      0x9D
 #define SCANCODE_C            0x2E
 
+/* Alt (both, like Ctrl) */
+#define SCANCODE_ALT_DOWN     0x38
+#define SCANCODE_ALT_UP       0xB8
+#define SCANCODE_F4           0x3E
+
 /* Caps Lock */
 #define SCANCODE_CAPSLOCK     0x3A
 
@@ -69,6 +74,7 @@ static const char scancode_map_upper[128] = {
 /* Keyboard state */
 static int shift_held   = 0;
 static int ctrl_held    = 0;
+static int alt_held     = 0;
 static int capslock_on  = 0;
 static int numlock_on   = 0;
 
@@ -110,6 +116,10 @@ static void keyboard_irq_handler(registers_t *regs) {
         ctrl_held = 0;
         return;
     }
+    if (scancode == SCANCODE_ALT_DOWN || scancode == SCANCODE_ALT_UP) {
+        alt_held = scancode == SCANCODE_ALT_DOWN;
+        return;
+    }
     if (scancode == SCANCODE_CAPSLOCK) {
         capslock_on = !capslock_on;
         return;
@@ -123,7 +133,7 @@ static void keyboard_irq_handler(registers_t *regs) {
     if (scancode & 0x80) return;
 
     if (ctrl_held) {
-        if (scancode == SCANCODE_C) terminal_key(&boot_terminal, KEY_INTERRUPT, 0);
+        if (scancode == SCANCODE_C) desktop_key(KEY_INTERRUPT, 0);
         return;
     }
 
@@ -141,13 +151,15 @@ static void keyboard_irq_handler(registers_t *regs) {
             case 0x1C: c = KEY_ENTER;       break;    /* on the number pad */
             case 0x35: c = '/';             break;
         }
+    } else if (scancode == SCANCODE_F4) {
+        c = KEY_F4;
     } else {
         /* Caps Lock only applies to letters */
         char base = scancode_map_lower[scancode];
         int is_letter = (base >= 'a' && base <= 'z');
         c = (shift_held ^ (is_letter && capslock_on)) ? scancode_map_upper[scancode] : base;
     }
-    if (c) terminal_key(&boot_terminal, c, shift_held ? MOD_SHIFT : 0);
+    if (c) desktop_key(c, (shift_held ? MOD_SHIFT : 0) | (alt_held ? MOD_ALT : 0));
 }
 
 void keyboard_install(void) {

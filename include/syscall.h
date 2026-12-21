@@ -68,6 +68,21 @@
 #define SYS_SYSTEM     26   /* (system_info_t *)            memory and disk    */
 #define SYS_POWER      27   /* (POWER_OFF or POWER_RESTART)                    */
 
+/* Windows. A program draws in its own memory and passes the result on. */
+#define SYS_WINDOW_OPEN   28   /* (title, width, height)    window id          */
+#define SYS_WINDOW_DRAW   29   /* (id, pixels, rect_t *)    show this part of
+                                                            the pixels, which
+                                                            are 0xRRGGBB for
+                                                            the whole window   */
+#define SYS_WINDOW_EVENT  30   /* (event_t *, timeout)      1, or 0 if nothing
+                                                            happened for that
+                                                            many milliseconds;
+                                                            -1 waits forever   */
+#define SYS_WINDOW_CLOSE  31   /* (id)                                         */
+#define SYS_TERMINAL      32   /* (command line)            open a terminal and
+                                                            run it there; ""
+                                                            for only a shell   */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 
@@ -89,6 +104,7 @@
 #define ERR_OTHER_SYSTEM   (-13)
 #define ERR_DAMAGED        (-14)
 #define ERR_TOO_MANY       (-15)
+#define ERR_NO_GRAPHICS    (-16)
 
 /* --------------------------------------------------------------------------
  * Data passed between the kernel and programs
@@ -116,6 +132,22 @@ typedef struct {
     char name[TASK_NAME_MAX];
     int  status;                    /* task_status_t */
 } task_info_t;
+
+typedef enum {
+    EVENT_KEY = 1,                  /* key, modifiers: see keys.h */
+    EVENT_MOUSE_DOWN,               /* x, y: from the window's top left corner */
+    EVENT_MOUSE_UP,
+    EVENT_MOUSE_MOVE,
+    EVENT_SCROLL,                   /* key: steps, positive = towards the user */
+    EVENT_CLOSE,                    /* the user wants the window to go away */
+} event_type_t;
+
+typedef struct {
+    int window;                     /* id */
+    int type;                       /* event_type_t */
+    int x, y;
+    int key, modifiers;
+} event_t;
 
 typedef struct {
     uint16_t year;                  /* full year, e.g. 2026 */

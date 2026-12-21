@@ -14,44 +14,6 @@
 static const fs_backend_t *backend = &ramfs_backend;
 
 /* --------------------------------------------------------------------------
- * Paths
- * -------------------------------------------------------------------------- */
-int fs_resolve(const char *cwd, const char *arg, char *out) {
-    size_t len = 0;                 /* `out` holds "" or "/a/b" while building */
-    const char *parts[2] = {arg[0] == '/' ? "" : cwd, arg};
-
-    for (int i = 0; i < 2; i++) {
-        const char *p = parts[i];
-        while (*p) {
-            while (*p == '/') p++;
-            size_t n = 0;
-            while (p[n] && p[n] != '/') n++;
-            if (n == 2 && p[0] == '.' && p[1] == '.') {
-                while (len > 0 && out[--len] != '/') { }
-            } else if (n > 0 && !(n == 1 && p[0] == '.')) {
-                if (len + 1 + n >= FS_MAX_FILENAME) return -1;
-                out[len++] = '/';
-                memcpy(out + len, p, n);
-                len += n;
-            }
-            p += n;
-        }
-    }
-    if (len == 0) out[len++] = '/';
-    out[len] = '\0';
-    return 0;
-}
-
-const char *fs_split(const char *path, char *parent) {
-    const char *name = strrchr(path, '/') + 1;
-    size_t len = (size_t)(name - path) - 1;
-    if (len == 0) len = 1;          /* directly under "/" */
-    memcpy(parent, path, len);
-    parent[len] = '\0';
-    return name;
-}
-
-/* --------------------------------------------------------------------------
  * Helpers
  * -------------------------------------------------------------------------- */
 static int stat(const char *path, fs_info_t *info) {
@@ -129,7 +91,7 @@ const char *fs_init(void) {
 
 static int create(const char *name, int is_dir) {
     fs_info_t info;
-    char parent[FS_MAX_FILENAME];
+    char parent[PATH_MAX];
 
     int result = stat(name, &info);
     if (result == FS_OK) {
@@ -137,7 +99,7 @@ static int create(const char *name, int is_dir) {
         return -1;
     }
     if (result == FS_NOT_FOUND) {
-        fs_split(name, parent);
+        path_split(name, parent);
         if (!fs_is_dir(parent)) {
             terminal_printf("Error: no such directory for '%s'.\n", name);
             return -1;
@@ -242,8 +204,8 @@ static int count_below(const char *dir) {
     listing_t l = read_dir(dir);
     int total = l.count;
     for (int i = 0; i < l.count; i++) {
-        char path[FS_MAX_FILENAME];
-        if (l.items[i].is_dir && fs_resolve(dir, l.items[i].name, path) == 0) {
+        char path[PATH_MAX];
+        if (l.items[i].is_dir && path_resolve(dir, l.items[i].name, path) == 0) {
             total += count_below(path);
         }
     }
@@ -256,7 +218,7 @@ int fs_get_total_files(void) {
 }
 
 /* `last` has one flag per level: was that ancestor the last one in its list? */
-#define MAX_DEPTH (FS_MAX_FILENAME / 2)
+#define MAX_DEPTH (PATH_MAX / 2)
 
 static void print_tree_level(const char *dir, int depth, char *last) {
     listing_t l = read_dir(dir);
@@ -276,8 +238,8 @@ static void print_tree_level(const char *dir, int depth, char *last) {
         terminal_printf("%s/\n", l.items[k].name);
         terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
 
-        char path[FS_MAX_FILENAME];
-        if (depth + 1 < MAX_DEPTH && fs_resolve(dir, l.items[k].name, path) == 0) {
+        char path[PATH_MAX];
+        if (depth + 1 < MAX_DEPTH && path_resolve(dir, l.items[k].name, path) == 0) {
             print_tree_level(path, depth + 1, last);
         }
     }

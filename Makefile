@@ -89,6 +89,8 @@ CFLAGS := \
     -fno-strict-aliasing\
     -m32                \
     -march=i686         \
+    -ffunction-sections \
+    -fdata-sections     \
     -mgeneral-regs-only \
     -MMD -MP
 
@@ -130,6 +132,12 @@ C_SRCS := \
     kernel/syscall.c    \
     kernel/program.c
 
+# Shared by the kernel and the programs
+LIB_SRCS := \
+    lib/string.c        \
+    lib/format.c        \
+    lib/path.c
+
 # Every user/<name>.c except the library becomes the program /bin/<name>
 PROGRAMS := $(filter-out lib,$(patsubst user/%.c,%,$(wildcard user/*.c)))
 
@@ -138,9 +146,10 @@ PROGRAMS := $(filter-out lib,$(patsubst user/%.c,%,$(wildcard user/*.c)))
 # --------------------------------------------------------------------------
 ASM_OBJS := $(patsubst %.asm,  $(BUILD_DIR)/%.o, $(ASM_SRCS))
 C_OBJS   := $(patsubst %.c,    $(BUILD_DIR)/%.o, $(C_SRCS))
-ALL_OBJS := $(ASM_OBJS) $(C_OBJS)
+LIB_OBJS := $(patsubst %.c,    $(BUILD_DIR)/%.o, $(LIB_SRCS))
+ALL_OBJS := $(ASM_OBJS) $(C_OBJS) $(LIB_OBJS)
 
-USER_LIB  := $(BUILD_DIR)/user/crt0.o $(BUILD_DIR)/user/lib.o
+USER_LIB  := $(BUILD_DIR)/user/crt0.o $(BUILD_DIR)/user/lib.o $(LIB_OBJS)
 USER_BINS := $(PROGRAMS:%=$(BUILD_DIR)/bin/%)
 
 KERNEL_ELF := $(BUILD_DIR)/kernel.elf
@@ -189,7 +198,7 @@ $(KERNEL_BIN): $(KERNEL_ELF)
 # --------------------------------------------------------------------------
 # Compile C sources
 # --------------------------------------------------------------------------
-$(BUILD_DIR)/kernel/%.o: kernel/%.c
+$(BUILD_DIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	@echo "  [CC]   $<"
 	@$(CC) $(CFLAGS) -c $< -o $@
@@ -197,27 +206,17 @@ $(BUILD_DIR)/kernel/%.o: kernel/%.c
 # --------------------------------------------------------------------------
 # Programs
 # --------------------------------------------------------------------------
-$(BUILD_DIR)/user/%.o: user/%.c
-	@mkdir -p $(dir $@)
-	@echo "  [CC]   $<"
-	@$(CC) $(CFLAGS) -c $< -o $@
-
-$(BUILD_DIR)/user/%.o: user/%.asm
-	@mkdir -p $(dir $@)
-	@echo "  [NASM] $<"
-	@$(NASM) $(NASMFLAGS) $< -o $@
-
 $(BUILD_DIR)/bin/%: $(BUILD_DIR)/user/%.o $(USER_LIB) user/user.ld
 	@mkdir -p $(dir $@)
 	@echo "  [LD]   $@"
-	@$(LD) -T user/user.ld -melf_i386 -s -o $@ $(USER_LIB) $<
+	@$(LD) -T user/user.ld -melf_i386 -s --gc-sections -o $@ $(USER_LIB) $<
 
 .SECONDARY: $(USER_LIB) $(PROGRAMS:%=$(BUILD_DIR)/user/%.o)
 
 # --------------------------------------------------------------------------
 # Assemble ASM sources
 # --------------------------------------------------------------------------
-$(BUILD_DIR)/boot/%.o: boot/%.asm
+$(BUILD_DIR)/%.o: %.asm
 	@mkdir -p $(dir $@)
 	@echo "  [NASM] $<"
 	@$(NASM) $(NASMFLAGS) $< -o $@
@@ -287,4 +286,4 @@ clean:
 	@echo "  [CLN]  Done."
 
 # Header dependencies written by the compiler
--include $(C_OBJS:.o=.d) $(wildcard $(BUILD_DIR)/user/*.d)
+-include $(C_OBJS:.o=.d) $(LIB_OBJS:.o=.d) $(wildcard $(BUILD_DIR)/user/*.d)

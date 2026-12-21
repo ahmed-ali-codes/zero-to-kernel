@@ -52,26 +52,3 @@ int to_number(const char *text) {
     }
     return number;
 }
-
-size_t strlen(const char *text) {
-    size_t n = 0;
-    while (text[n]) n++;
-    return n;
-}
-
-int strcmp(const char *a, const char *b) {
-    while (*a && *a == *b) { a++; b++; }
-    return (unsigned char)*a - (unsigned char)*b;
-}
-
-void *memcpy(void *to, const void *from, size_t size) {
-    void *d = to;
-    __asm__ volatile ("rep movsb" : "+D"(d), "+S"(from), "+c"(size) : : "memory");
-    return to;
-}
-
-void *memset(void *to, int value, size_t size) {
-    void *d = to;
-    __asm__ volatile ("rep stosb" : "+D"(d), "+c"(size) : "a"(value) : "memory");
-    return to;
-}

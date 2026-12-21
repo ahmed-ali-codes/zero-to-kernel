@@ -11,7 +11,7 @@
 #include "../include/pmm.h"
 
 typedef struct node {
-    char         path[FS_MAX_FILENAME];
+    char         path[PATH_MAX];
     char        *data;
     uint32_t     size;
     int          is_dir;

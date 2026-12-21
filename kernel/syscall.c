@@ -24,11 +24,11 @@
 
 /* Read a path from the program and make it absolute */
 static int get_path(uint32_t addr, char *out) {
-    char path[FS_MAX_FILENAME];
-    for (int i = 0; i < FS_MAX_FILENAME; i++, addr++) {
+    char path[PATH_MAX];
+    for (int i = 0; i < PATH_MAX; i++, addr++) {
         if (!paging_allowed(task_space(), addr, 1, 0)) return -1;
         path[i] = *(const char *)addr;
-        if (path[i] == '\0') return fs_resolve(task_cwd(), path, out);
+        if (path[i] == '\0') return path_resolve(task_cwd(), path, out);
     }
     return -1;                      /* too long */
 }
@@ -46,14 +46,14 @@ static int sys_write(uint32_t text, uint32_t len) {
 }
 
 static int sys_read_file(uint32_t path_addr, uint32_t offset, uint32_t buf, uint32_t size) {
-    char path[FS_MAX_FILENAME];
+    char path[PATH_MAX];
     if (get_path(path_addr, path) < 0 || size > MAX_FILE_SIZE) return FAILED;
     if (!paging_allowed(task_space(), buf, size, 1)) return FAILED;
     return fs_read(path, offset, (void *)buf, size);
 }
 
 static int sys_write_file(uint32_t path_addr, uint32_t data, uint32_t size) {
-    char path[FS_MAX_FILENAME];
+    char path[PATH_MAX];
     if (get_path(path_addr, path) < 0 || size > MAX_FILE_SIZE) return FAILED;
     if (!paging_allowed(task_space(), data, size, 0)) return FAILED;
     if (fs_size(path) < 0 && fs_create(path) < 0) return FAILED;
@@ -77,7 +77,7 @@ static uint32_t sys_grow(uint32_t bytes) {
 }
 
 static void syscall_handler(registers_t *regs) {
-    char path[FS_MAX_FILENAME];
+    char path[PATH_MAX];
     int  result = FAILED;
 
     /* Disk access can take a while; keep the clock running */

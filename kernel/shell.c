@@ -17,7 +17,6 @@
 #include "../include/task.h"
 
 #define INPUT_MAX 256
-#define PATH_MAX  FS_MAX_FILENAME
 
 static char input_buf[INPUT_MAX];
 #define TEXT_MAX  1024 /* longest line typed into "write", "notes" and "fm" */
@@ -49,7 +48,7 @@ static char current_dir[PATH_MAX] = "/root";
 /* Turn `arg` into an absolute path in `out_path` (PATH_MAX bytes).
  * Returns 0 on success; prints an error and returns -1 if it does not fit. */
 static int resolve_path(const char *arg, char *out_path) {
-  if (fs_resolve(current_dir, arg, out_path) == 0) return 0;
+  if (path_resolve(current_dir, arg, out_path) == 0) return 0;
   terminal_printf("\nError: path too long (max %d chars).\n", PATH_MAX - 1);
   return -1;
 }
@@ -736,7 +735,7 @@ static void cmd_mov(const char *arg) {
     terminal_printf("Error: Destination directory '%s' does not exist.\n", path_dir);
     return;
   }
-  if (fs_resolve(path_dir, strrchr(path_src, '/') + 1, path_dst) < 0) {
+  if (path_resolve(path_dir, strrchr(path_src, '/') + 1, path_dst) < 0) {
     terminal_printf("Error: path too long (max %d chars).\n", PATH_MAX - 1);
     return;
   }
@@ -857,7 +856,7 @@ static int run_program(const char *line) {
   memcpy(name, command, n);
   name[n] = '\0';
   const char *dir = strchr(name, '/') ? current_dir : "/bin";
-  if (n == 0 || fs_resolve(dir, name, path) < 0 || fs_size(path) < 0) return -1;
+  if (n == 0 || path_resolve(dir, name, path) < 0 || fs_size(path) < 0) return -1;
 
   int id = program_start(path, command, current_dir);
   if (id < 0) return 0;

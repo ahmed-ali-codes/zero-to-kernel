@@ -7,6 +7,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "../include/string.h"
 
 /* System calls (described in include/syscall.h) */
 void     exit(int code) __attribute__((noreturn));
@@ -24,9 +25,5 @@ void    *more_memory(size_t bytes);      /* zeroed; NULL if there is none left *
 void     print(const char *text);
 void     print_number(int number);
 int      to_number(const char *text);
-size_t   strlen(const char *text);
-int      strcmp(const char *a, const char *b);
-void    *memcpy(void *to, const void *from, size_t size);
-void    *memset(void *to, int value, size_t size);
 
 #endif /* LIB_H */

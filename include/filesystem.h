@@ -5,7 +5,7 @@
  *           user programs. Files live on the FAT16 disk if one is attached,
  *           otherwise in RAM (and are then lost at power off).
  *
- * All paths are absolute and already cleaned up by fs_resolve().
+ * All paths are absolute and already cleaned up by path_resolve().
  * ============================================================================ */
 
 #ifndef FILESYSTEM_H
@@ -13,14 +13,13 @@
 
 #include <stddef.h>
 #include <stdint.h>
-
-#define FS_MAX_FILENAME   64   /* whole path, including the final '\0' */
+#include "path.h"
 
 /* --------------------------------------------------------------------------
  * Storage backends (ramfs.c and fat.c)
  * -------------------------------------------------------------------------- */
 typedef struct {
-    char name[FS_MAX_FILENAME];   /* without the directory part */
+    char name[PATH_MAX];   /* without the directory part */
     int  size;
     int  is_dir;
 } fs_info_t;
@@ -56,9 +55,6 @@ extern const fs_backend_t fat_backend;
  * does not hold one. */
 int fat_mount(void);
 
-/* Copy the directory part of `path` to `parent`; returns the name part. */
-const char *fs_split(const char *path, char *parent);
-
 /* --------------------------------------------------------------------------
  * Public API
  * -------------------------------------------------------------------------- */
@@ -66,11 +62,6 @@ const char *fs_split(const char *path, char *parent);
 /* Choose the storage and create /root — call once during kernel startup.
  * Returns a short description for the boot screen. */
 const char *fs_init(void);
-
-/* Turn `arg` into a clean absolute path, relative to `cwd`. Handles ".",
- * ".." and repeated slashes. `out` holds FS_MAX_FILENAME bytes.
- * Returns 0 on success, -1 if the path is too long. */
-int fs_resolve(const char *cwd, const char *arg, char *out);
 
 /* Create a new empty file. Returns 0 on success, -1 on error. */
 int fs_create(const char *name);

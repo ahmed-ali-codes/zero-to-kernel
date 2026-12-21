@@ -317,7 +317,7 @@ static int find_dir(const char *path, uint32_t *dir) {
 
 static int find(const char *path, found_t *f) {
     uint32_t dir = ROOT_DIR;
-    char part[FS_MAX_FILENAME];
+    char part[PATH_MAX];
     for (;;) {
         path++;                                   /* skip the '/' */
         size_t n = 0;
@@ -449,11 +449,11 @@ static int find_free_entries(uint32_t dir, uint32_t count, uint32_t *first) {
 }
 
 static int fat_create(const char *path, int directory) {
-    char     parent[FS_MAX_FILENAME];
+    char     parent[PATH_MAX];
     uint8_t  main_entry[ENTRY_SIZE];
     uint32_t dir, first, cluster = 0;
 
-    const char *name = fs_split(path, parent);
+    const char *name = path_split(path, parent);
     if (!allowed_name(name)) return FS_BAD_NAME;
     int result = find_dir(parent, &dir);
     if (result != FS_OK) return result;

@@ -12,7 +12,7 @@
  * ============================================================================ */
 
 #include "../include/screen.h"
-#include "../include/memory.h"  /* for itoa/utoa */
+#include "../include/format.h"
 #include "../include/pic.h"     /* for outb */
 
 /* --------------------------------------------------------------------------
@@ -274,96 +274,16 @@ int terminal_row(void) { return term_row; }
 int terminal_col(void) { return term_col; }
 
 /* --------------------------------------------------------------------------
- * Minimal printf: supports %s %d %u %x %c %%
+ * printf
  * -------------------------------------------------------------------------- */
+static void put_formatted(char c, void *ctx) {
+    (void)ctx;
+    terminal_putchar(c);
+}
+
 void terminal_printf(const char *fmt, ...) {
-    __builtin_va_list args;
-    __builtin_va_start(args, fmt);
-
-    char numbuf[32];
-
-    while (*fmt) {
-        if (*fmt == '%') {
-            fmt++;
-            int zero_pad = 0;
-            int left_justify = 0;
-            int width = 0;
-
-            if (*fmt == '-') { left_justify = 1; fmt++; }
-            if (*fmt == '0') { zero_pad = 1; fmt++; }
-            while (*fmt >= '0' && *fmt <= '9') {
-                width = width * 10 + (*fmt - '0');
-                fmt++;
-            }
-
-            switch (*fmt) {
-                case 's': {
-                    const char *s = __builtin_va_arg(args, const char *);
-                    if (!s) s = "(null)";
-                    int len = strlen(s);
-                    if (!left_justify) {
-                        for (int i = len; i < width; i++) terminal_putchar(' ');
-                    }
-                    terminal_writestring(s);
-                    if (left_justify) {
-                        for (int i = len; i < width; i++) terminal_putchar(' ');
-                    }
-                    break;
-                }
-                case 'd': {
-                    int val = __builtin_va_arg(args, int);
-                    itoa(val, numbuf, 10);
-                    int len = strlen(numbuf);
-                    if (val >= 0 && zero_pad) {
-                        for (int i = len; i < width; i++) terminal_putchar('0');
-                    } else if (!left_justify) {
-                        for (int i = len; i < width; i++) terminal_putchar(' ');
-                    }
-                    terminal_writestring(numbuf);
-                    if (left_justify) {
-                        for (int i = len; i < width; i++) terminal_putchar(' ');
-                    }
-                    break;
-                }
-                case 'u': {
-                    unsigned int val = __builtin_va_arg(args, unsigned int);
-                    utoa(val, numbuf, 10);
-                    int len = strlen(numbuf);
-                    if (zero_pad) {
-                        for (int i = len; i < width; i++) terminal_putchar('0');
-                    } else if (!left_justify) {
-                        for (int i = len; i < width; i++) terminal_putchar(' ');
-                    }
-                    terminal_writestring(numbuf);
-                    if (left_justify) {
-                        for (int i = len; i < width; i++) terminal_putchar(' ');
-                    }
-                    break;
-                }
-                case 'x': {
-                    unsigned int val = __builtin_va_arg(args, unsigned int);
-                    utoa(val, numbuf, 16);
-                    terminal_writestring(numbuf);
-                    break;
-                }
-                case 'c': {
-                    char c = (char)__builtin_va_arg(args, int);
-                    terminal_putchar(c);
-                    break;
-                }
-                case '%':
-                    terminal_putchar('%');
-                    break;
-                default:
-                    terminal_putchar('%');
-                    terminal_putchar(*fmt);
-                    break;
-            }
-        } else {
-            terminal_putchar(*fmt);
-        }
-        if (*fmt) fmt++;
-    }
-
-    __builtin_va_end(args);
+    va_list args;
+    va_start(args, fmt);
+    format_text(put_formatted, 0, fmt, args);
+    va_end(args);
 }

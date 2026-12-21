@@ -26,7 +26,7 @@ typedef enum { UNUSED, READY, WAITING, SLEEPING, ENDED } state_t;
 typedef struct {
     state_t     state;
     char        name[TASK_NAME_MAX];
-    char        cwd[FS_MAX_FILENAME];
+    char        cwd[PATH_MAX];
     uint32_t   *space;
     uint32_t   *stack;            /* lowest address of the kernel stack */
     uint32_t    esp;              /* saved while another task runs */

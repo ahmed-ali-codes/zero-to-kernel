@@ -84,6 +84,7 @@ static const struct {
 } launchers[] = {
     {"Terminal", 0},
     {"Files", "files"},
+    {"Notepad", "notepad"},
     {"Clock", "clock"},
     {"Snake", "snake"},
 };

@@ -1,0 +1,633 @@
+/* ============================================================================
+ * notepad [file] — text editor in a window
+ *
+ * The text is one block of memory. replace() makes every change, so that
+ * there is only one place that has to remember how to undo it.
+ *
+ * Keys: Ctrl+N new, O open, S save, Z undo, X cut, C copy, V paste, A select
+ * all. Shift with the arrow keys selects, and so does dragging the mouse.
+ * ============================================================================ */
+
+#include "window.h"
+
+#define TOOLBAR      32
+#define STATUS       24
+#define MARGIN       6
+#define SCROLLBAR    8
+#define TAB_WIDTH    4
+#define SCROLL_ROWS  3
+#define DOUBLE_MS    450
+#define UNDO_MAX     200
+
+#define PAPER        0xFBFBF8
+#define INK          0x1C232B
+#define BAR          0x2A333F
+#define SELECTED     0xB5D0F5
+#define CARET        0x2F6FDE
+#define QUESTION     0x8A3B12
+#define THUMB        0x9AA6B4
+
+static window_t window;
+static char     name[PATH_MAX] = "";         /* "" = not saved yet */
+static char     message[160] = "";
+
+static char *text = NULL;
+static int   length = 0, capacity = 0;
+static int   modified = 0;
+
+static int   cursor = 0, anchor = 0;         /* the text between them is selected */
+static int   wanted_col = -1;                /* when moving up and down */
+
+/* Where each row on the screen starts. Long lines take up several rows. */
+static int  *starts = NULL;
+static int   row_count = 0, row_room = 0;
+static int   first_row = 0;
+
+/* --------------------------------------------------------------------------
+ * Rows
+ * -------------------------------------------------------------------------- */
+static int columns(void) {
+    return (window.surface.width - 2 * MARGIN - SCROLLBAR) / FONT_WIDTH;
+}
+
+static int rows_shown(void) {
+    return (window.surface.height - TOOLBAR - STATUS - MARGIN) / FONT_HEIGHT;
+}
+
+/* Columns that a character takes up if it stands in column `col` */
+static int width_of(char c, int col) {
+    if (c == '\t') return TAB_WIDTH - col % TAB_WIDTH;
+    return c == '\r' ? 0 : 1;
+}
+
+static void add_row(int start) {
+    if (row_count == row_room) {
+        int  room = row_room * 2 + 256;
+        int *more = malloc((size_t)room * sizeof(int));
+        if (!more) return;                   /* the rest is not shown */
+        if (starts) memcpy(more, starts, (size_t)row_count * sizeof(int));
+        free(starts);
+        starts   = more;
+        row_room = room;
+    }
+    starts[row_count++] = start;
+}
+
+static void find_rows(void) {
+    int col = 0, limit = columns();
+    row_count = 0;
+    add_row(0);
+    for (int i = 0; i < length; i++) {
+        if (text[i] == '\n') {
+            add_row(i + 1);
+            col = 0;
+            continue;
+        }
+        int width = width_of(text[i], col);
+        if (col + width > limit) {
+            add_row(i);
+            col   = 0;
+            width = width_of(text[i], 0);
+        }
+        col += width;
+    }
+}
+
+static int row_of(int index) {
+    int low = 0, high = row_count - 1;
+    while (low < high) {
+        int middle = (low + high + 1) / 2;
+        if (starts[middle] <= index) low = middle;
+        else high = middle - 1;
+    }
+    return low;
+}
+
+/* Where the characters of a row end; a newline there is not included */
+static int row_end(int row) {
+    if (row + 1 >= row_count) return length;
+    int end = starts[row + 1];
+    return text[end - 1] == '\n' ? end - 1 : end;
+}
+
+static int column_of(int index) {
+    int col = 0;
+    for (int i = starts[row_of(index)]; i < index; i++) col += width_of(text[i], col);
+    return col;
+}
+
+/* The character at a column, or the end of the row */
+static int index_at(int row, int col) {
+    if (row < 0) return 0;
+    if (row >= row_count) return length;
+    int i = starts[row], end = row_end(row), at = 0;
+    while (i < end) {
+        at += width_of(text[i], at);
+        if (at > col) break;
+        i++;
+    }
+    /* The end of a row that goes on is the start of the next one */
+    if (i == end && row + 1 < row_count && end == starts[row + 1] && i > starts[row]) i--;
+    return i;
+}
+
+static void limit_scrolling(void) {
+    if (first_row > row_count - rows_shown()) first_row = row_count - rows_shown();
+    if (first_row < 0) first_row = 0;
+}
+
+static void show_cursor(void) {
+    int row = row_of(cursor);
+    if (row < first_row) first_row = row;
+    if (row >= first_row + rows_shown()) first_row = row - rows_shown() + 1;
+    limit_scrolling();
+}
+
+/* --------------------------------------------------------------------------
+ * Changing the text
+ * -------------------------------------------------------------------------- */
+typedef struct {
+    int   at;
+    int   added;                             /* characters to take out again */
+    char *removed;                           /* what stood there before */
+    int   removed_length;
+} change_t;
+
+static change_t changes[UNDO_MAX];
+static int      change_count = 0;
+static int      saved_at = 0;                /* change_count when saved, or -1 */
+
+static void forget_change(int index) {
+    free(changes[index].removed);
+    for (int i = index; i < change_count - 1; i++) changes[i] = changes[i + 1];
+    change_count--;
+    if (saved_at >= 0) saved_at--;           /* -1: that state is out of reach */
+}
+
+static void forget_changes(void) {
+    while (change_count) forget_change(change_count - 1);
+    saved_at = 0;
+}
+
+static void say(const char *what, int error) {
+    strcpy(message, "");
+    strncat(message, what, 80);
+    strcat(message, ": ");
+    strcat(message, error_text(error));
+}
+
+/* Returns 0, or -1 without changing anything if there is no memory */
+static int swap_text(int at, int remove, const char *insert, int count) {
+    int rest = length - at - remove, total = length - remove + count;
+    if (total + 1 > capacity) {
+        int   room = total + total / 4 + 1024;
+        char *more = malloc((size_t)room);
+        if (!more) {
+            say("Not changed", ERR_NO_MEMORY);
+            return -1;
+        }
+        if (text) memcpy(more, text, (size_t)length);
+        free(text);
+        text     = more;
+        capacity = room;
+    }
+    char *to = text + at + count, *from = text + at + remove;
+    if (to < from) for (int i = 0; i < rest; i++) to[i] = from[i];
+    if (to > from) for (int i = rest - 1; i >= 0; i--) to[i] = from[i];
+    memcpy(text + at, insert, (size_t)count);
+    length = total;
+    return 0;
+}
+
+static void replace(int at, int remove, const char *insert, int count) {
+    if (remove == 0 && count == 0) return;
+    char *removed = NULL;
+    if (remove) {
+        removed = malloc((size_t)remove);
+        if (!removed) {
+            say("Not changed", ERR_NO_MEMORY);
+            return;
+        }
+        memcpy(removed, text + at, (size_t)remove);
+    }
+    if (swap_text(at, remove, insert, count) < 0) {
+        free(removed);
+        return;
+    }
+
+    if (saved_at > change_count) saved_at = -1;       /* undone, now out of reach */
+
+    /* Letters typed one after another are undone together, word by word */
+    change_t *last = change_count ? &changes[change_count - 1] : NULL;
+    int typed = count == 1 && !remove && insert[0] != ' ' && insert[0] != '\n';
+    if (typed && last && last->added && last->at + last->added == at && saved_at != change_count) {
+        last->added++;
+    } else {
+        if (change_count == UNDO_MAX) forget_change(0);
+        changes[change_count++] = (change_t){at, count, removed, remove};
+    }
+    modified = 1;
+    cursor = anchor = at + count;
+    find_rows();
+}
+
+static void undo(void) {
+    if (!change_count) return;
+    change_t *c = &changes[change_count - 1];
+    if (swap_text(c->at, c->added, c->removed_length ? c->removed : "", c->removed_length) < 0) return;
+    cursor = anchor = c->at + c->removed_length;
+    free(c->removed);
+    change_count--;
+    modified = change_count != saved_at;
+    find_rows();
+}
+
+static int selection_start(void) { return cursor < anchor ? cursor : anchor; }
+static int selection_size(void)  { return cursor < anchor ? anchor - cursor : cursor - anchor; }
+
+static void insert_text(const char *new_text, int count) {
+    replace(selection_start(), selection_size(), new_text, count);
+}
+
+static void copy(void) {
+    if (!selection_size()) return;
+    int result = copy_text(text + selection_start(), (size_t)selection_size());
+    if (result < 0) say("Not copied", result);
+}
+
+static void paste(void) {
+    char *copied;
+    int count = paste_text(&copied);
+    if (count < 0) {
+        say("Not pasted", count);
+        return;
+    }
+    insert_text(copied, count);
+    free(copied);
+}
+
+/* --------------------------------------------------------------------------
+ * Files, and the questions about them in the bottom line
+ * -------------------------------------------------------------------------- */
+enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, CUT, COPY, PASTE, BUTTONS, QUIT };
+static const char *const labels[BUTTONS] = {
+    "New", "Open", "Save", "Save as", "Undo", "Cut", "Copy", "Paste",
+};
+
+static enum { EDITING, NAMING, UNSAVED } mode = EDITING;
+static int  next_action;                     /* what to do after the question */
+static char typed[PATH_MAX];
+
+static void set_text(char *new_text, int new_length, const char *new_name) {
+    free(text);
+    text     = new_text;
+    length   = new_length;
+    capacity = new_length;                   /* load_file() makes room for a '\0' */
+    strcpy(name, new_name);
+    cursor = anchor = first_row = modified = 0;
+    forget_changes();
+    find_rows();
+}
+
+static void open_file(const char *path) {
+    char *loaded;
+    int   size = load_file(path, &loaded);
+    if (size == ERR_NOT_FOUND) {
+        set_text(NULL, 0, path);
+        strcpy(message, "New file");
+    } else if (size < 0) {
+        say(path, size);
+    } else {
+        set_text(loaded, size, path);
+    }
+}
+
+static void ask_name(int action) {
+    mode = NAMING;
+    next_action = action;
+    strcpy(typed, action == SAVE_AS ? name : "");
+}
+
+/* Returns 1 if the text is on the disk now */
+static int save(void) {
+    int result = write_file(name, text ? text : "", (size_t)length);
+    if (result < 0) {
+        say("Not saved", result);
+        return 0;
+    }
+    modified = 0;
+    saved_at = change_count;
+    strcpy(message, "Saved");
+    return 1;
+}
+
+static void do_action(int action) {
+    if (modified && (action == NEW || action == OPEN || action == QUIT)) {
+        mode = UNSAVED;
+        next_action = action;
+        return;
+    }
+    switch (action) {
+        case NEW:     set_text(NULL, 0, "");  break;
+        case OPEN:    ask_name(OPEN);         break;
+        case SAVE:    if (name[0]) save(); else ask_name(SAVE_AS);  break;
+        case SAVE_AS: ask_name(SAVE_AS);      break;
+        case UNDO:    undo();                 break;
+        case CUT:     copy(); if (!message[0]) insert_text("", 0);  break;
+        case COPY:    copy();                 break;
+        case PASTE:   paste();                break;
+        case QUIT:    exit(0);
+    }
+}
+
+static int after_saving = -1;                /* what the user wanted before */
+
+static void name_key(int key) {
+    int size = (int)strlen(typed);
+    if (key == KEY_ESC) {
+        mode = EDITING;
+        after_saving = -1;
+    } else if (key == KEY_BACKSPACE && size) {
+        typed[size - 1] = '\0';
+    } else if (key == KEY_ENTER && size) {
+        mode = EDITING;
+        if (next_action == OPEN) {
+            open_file(typed);
+            return;
+        }
+        char old[PATH_MAX];
+        strcpy(old, name);
+        strcpy(name, typed);
+        if (!save()) {
+            strcpy(name, old);
+        } else if (after_saving >= 0) {
+            do_action(after_saving);
+        }
+        after_saving = -1;
+    } else if (key >= 32 && key < 127 && size < (int)sizeof(typed) - 1) {
+        typed[size]     = (char)key;
+        typed[size + 1] = '\0';
+    }
+}
+
+static void unsaved_key(int key) {
+    int action = next_action;
+    mode = EDITING;
+    if (key == 'n' || key == 'N') {
+        modified = 0;
+        do_action(action);
+    } else if (key == 'y' || key == 'Y') {
+        if (!name[0]) {
+            after_saving = action;
+            ask_name(SAVE_AS);
+        } else if (save()) {
+            do_action(action);
+        }
+    }
+}
+
+/* --------------------------------------------------------------------------
+ * Drawing
+ * -------------------------------------------------------------------------- */
+static rect_t button(int index) {
+    int x = 6;
+    for (int i = 0; i < index; i++) x += (int)strlen(labels[i]) * FONT_WIDTH + 18;
+    return rect(x, 5, (int)strlen(labels[index]) * FONT_WIDTH + 14, TOOLBAR - 10);
+}
+
+static void draw_row(const surface_t *s, int row, int y) {
+    int from = selection_start(), to = from + selection_size();
+    int col = 0, end = row + 1 < row_count ? starts[row + 1] : length;
+    for (int i = starts[row]; i < end; i++) {
+        int x = MARGIN + col * FONT_WIDTH, width = text[i] == '\n' ? 1 : width_of(text[i], col);
+        if (i >= from && i < to) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), SELECTED);
+        char letter[2] = {text[i], '\0'};
+        if (text[i] != '\n' && text[i] != '\t' && text[i] != '\r') draw_text(s, x, y, letter, INK);
+        col += width;
+    }
+}
+
+static void draw_status(const surface_t *s) {
+    rect_t line = rect(0, s->height - STATUS, s->width, STATUS);
+    char   shown[PATH_MAX + 128] = "", number[12];
+    if (mode == NAMING) {
+        strcat(shown, next_action == OPEN ? "Open file: " : "Save as: ");
+        strcat(shown, typed);
+        strcat(shown, "_");
+    } else if (mode == UNSAVED) {
+        strcat(shown, "Save the changes?  Y: yes   N: no   any other key: go back");
+    } else {
+        strcat(shown, name[0] ? name : "(no name)");
+        if (modified) strcat(shown, " *");
+        strcat(shown, "   Row ");
+        itoa(row_of(cursor) + 1, number, 10);
+        strcat(shown, number);
+        strcat(shown, ", Col ");
+        itoa(column_of(cursor) + 1, number, 10);
+        strcat(shown, number);
+        if (message[0]) {
+            strcat(shown, "   ");
+            strncat(shown, message, 60);
+        }
+    }
+    draw_rect(s, line, mode == EDITING ? BAR : QUESTION);
+    draw_text(s, 10, line.y + 4, shown, 0xFFFFFF);
+}
+
+static void draw(void) {
+    const surface_t *s = &window.surface;
+    draw_rect(s, s->clip, PAPER);
+    draw_rect(s, rect(0, 0, s->width, TOOLBAR), BAR);
+    for (int i = 0; i < BUTTONS; i++) draw_button(s, button(i), labels[i], 0);
+
+    int top = TOOLBAR + MARGIN, shown = rows_shown();
+    for (int i = 0; i < shown && first_row + i < row_count; i++) {
+        draw_row(s, first_row + i, top + i * FONT_HEIGHT);
+    }
+    int row = row_of(cursor) - first_row;
+    if (row >= 0 && row < shown) {
+        draw_rect(s, rect(MARGIN + column_of(cursor) * FONT_WIDTH - 1, top + row * FONT_HEIGHT, 2,
+                          FONT_HEIGHT), CARET);
+    }
+    if (row_count > shown) {
+        int room = s->height - TOOLBAR - STATUS, size = room * shown / row_count;
+        if (size < 12) size = 12;
+        draw_rect(s, rect(s->width - SCROLLBAR, TOOLBAR + (room - size) * first_row / (row_count - shown),
+                          SCROLLBAR - 2, size), THUMB);
+    }
+    draw_status(s);
+    window_show(&window);
+}
+
+/* --------------------------------------------------------------------------
+ * Events
+ * -------------------------------------------------------------------------- */
+static void move_to(int index, int select) {
+    cursor = index;
+    if (!select) anchor = cursor;
+}
+
+static void move_rows(int count, int select) {
+    int col = wanted_col >= 0 ? wanted_col : column_of(cursor);
+    move_to(index_at(row_of(cursor) + count, col), select);
+    wanted_col = col;
+}
+
+static void delete_at(int index) {
+    if (selection_size()) insert_text("", 0);
+    else if (index >= 0 && index < length) replace(index, 1, "", 0);
+}
+
+static void control_key(int key) {
+    static const char keys[] = "nos\1zxcv";    /* in the order of the buttons */
+    if (key == 'a') {
+        anchor = 0;
+        cursor = length;
+    }
+    for (int i = 0; i < BUTTONS; i++) {
+        if (keys[i] == key) do_action(i);
+    }
+}
+
+static void edit_key(int key, int modifiers) {
+    int select = modifiers & MOD_SHIFT, row = row_of(cursor);
+    if (modifiers & MOD_CTRL) {
+        control_key(key);
+        return;
+    }
+    if (key != KEY_UP_ARROW && key != KEY_DOWN_ARROW &&
+        key != KEY_PAGE_UP && key != KEY_PAGE_DOWN) wanted_col = -1;
+    switch (key) {
+        case KEY_LEFT_ARROW:
+            if (selection_size() && !select) move_to(selection_start(), 0);
+            else if (cursor > 0) move_to(cursor - 1, select);
+            break;
+        case KEY_RIGHT_ARROW:
+            if (selection_size() && !select) move_to(selection_start() + selection_size(), 0);
+            else if (cursor < length) move_to(cursor + 1, select);
+            break;
+        case KEY_UP_ARROW:   move_rows(-1, select);                  break;
+        case KEY_DOWN_ARROW: move_rows(1, select);                   break;
+        case KEY_PAGE_UP:    move_rows(-rows_shown(), select);       break;
+        case KEY_PAGE_DOWN:  move_rows(rows_shown(), select);        break;
+        case KEY_HOME:       move_to(starts[row], select);           break;
+        case KEY_END:        move_to(index_at(row, columns()), select);  break;
+        case KEY_BACKSPACE:  delete_at(cursor - 1);                  break;
+        case KEY_DELETE:     delete_at(cursor);                      break;
+        case KEY_ENTER:      insert_text("\n", 1);                   break;
+        case KEY_TAB:        insert_text("\t", 1);                   break;
+        default:
+            if (key >= 32 && key < 127) {
+                char c = (char)key;
+                insert_text(&c, 1);
+            }
+    }
+}
+
+static int is_word(int index) {
+    char c = index >= 0 && index < length ? text[index] : ' ';
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static int index_under(int x, int y) {
+    int row = y < TOOLBAR + MARGIN ? -1 : (y - TOOLBAR - MARGIN) / FONT_HEIGHT;
+    int col = (x - MARGIN + FONT_WIDTH / 2) / FONT_WIDTH;        /* the nearest gap */
+    if (first_row + row < 0) row = -first_row;
+    return index_at(first_row + row, col < 0 ? 0 : col);
+}
+
+static int selecting = 0;                    /* the mouse button is held */
+
+static void press(int x, int y) {
+    static uint32_t last_time = 0;
+    static int      last_index = -1;
+
+    if (y < TOOLBAR) {
+        for (int i = 0; i < BUTTONS; i++) {
+            if (!rect_has(button(i), x, y)) continue;
+            mode = EDITING;
+            after_saving = -1;
+            do_action(i);
+        }
+        return;
+    }
+    if (mode != EDITING || y >= window.surface.height - STATUS) return;
+    int index = index_under(x, y);
+    wanted_col = -1;
+    move_to(index, 0);
+    if (index == last_index && uptime_ms() - last_time < DOUBLE_MS) {
+        while (is_word(anchor - 1)) anchor--;
+        while (is_word(cursor)) cursor++;
+        index = -1;
+    } else {
+        selecting = 1;
+    }
+    last_index = index;
+    last_time  = uptime_ms();
+}
+
+static void handle(const event_t *e) {
+    if (e->type == EVENT_KEY || e->type == EVENT_MOUSE_DOWN) message[0] = '\0';
+    switch (e->type) {
+        case EVENT_KEY:
+            if (mode == EDITING) edit_key(e->key, e->modifiers);
+            else if (e->modifiers & MOD_CTRL) break;
+            else if (mode == NAMING) name_key(e->key);
+            else unsaved_key(e->key);
+            show_cursor();
+            break;
+        case EVENT_MOUSE_DOWN:
+            press(e->x, e->y);
+            show_cursor();
+            break;
+        case EVENT_MOUSE_MOVE:
+            if (!selecting) break;
+            move_to(index_under(e->x, e->y), 1);
+            show_cursor();
+            break;
+        case EVENT_MOUSE_UP:
+            selecting = 0;
+            break;
+        case EVENT_SCROLL:
+            first_row += e->key * SCROLL_ROWS;
+            limit_scrolling();
+            break;
+        case EVENT_RESIZE:
+            window_resized(&window, e);
+            find_rows();
+            show_cursor();
+            break;
+        case EVENT_CLOSE:
+            do_action(QUIT);
+            break;
+    }
+}
+
+int main(int argc, char **argv) {
+    /* File names may contain spaces: put the arguments together again */
+    char path[PATH_MAX] = "";
+    for (int i = 1; i < argc; i++) {
+        if (strlen(path) + strlen(argv[i]) + 2 > sizeof(path)) break;
+        if (i > 1) strcat(path, " ");
+        strcat(path, argv[i]);
+    }
+
+    int result = window_open(&window, "Notepad", 600, 420);
+    if (result < 0) {
+        printf("notepad: %s.\n", error_text(result));
+        return 1;
+    }
+    window_resizable(&window, 320, 200);
+    find_rows();
+    if (path[0]) open_file(path);
+
+    for (;;) {
+        event_t event;
+        draw();
+        if (next_event(&event, -1) < 0) return 0;
+        /* Draw only once for everything that has happened meanwhile */
+        do {
+            handle(&event);
+        } while (next_event(&event, 0) > 0);
+    }
+}

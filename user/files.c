@@ -1,7 +1,7 @@
 /* files [directory] — file manager in a window
  *
  * Double click or Enter opens: directories here, programs directly, and all
- * other files in the editor. */
+ * other files in Notepad. */
 
 #include "window.h"
 
@@ -168,7 +168,7 @@ static void go_up(void) {
 
 /* These open their own window; the others need a terminal */
 static int has_window(const char *name) {
-    static const char *const names[] = {"files", "clock", "snake"};
+    static const char *const names[] = {"files", "notepad", "clock", "snake"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (strcmp(name, names[i]) == 0) return 1;
     }
@@ -176,7 +176,7 @@ static int has_window(const char *name) {
 }
 
 static void open_selected(void) {
-    char path[PATH_MAX], magic[4], command[PATH_MAX + 8] = "";
+    char path[PATH_MAX], magic[4], command[PATH_MAX + 10] = "";
     if (selected < 0) return;
     const file_info_t *e = &entries[selected];
     int result = path_resolve(directory, e->name, path);
@@ -191,10 +191,12 @@ static void open_selected(void) {
     int program = read_file(path, 0, magic, 4) == 4 && memcmp(magic, "\x7F" "ELF", 4) == 0;
     if (program && has_window(e->name)) {
         result = start_program(path, e->name);
+    } else if (program) {
+        result = open_terminal(path);
     } else {
-        if (!program) strcpy(command, "edit ");
+        strcpy(command, "notepad ");
         strcat(command, path);
-        result = open_terminal(command);
+        result = start_program("/bin/notepad", command);
     }
     if (result < 0) say(e->name, result);
 }
@@ -341,7 +343,7 @@ int main(int argc, char **argv) {
             continue;
         }
         message[0] = '\0';
-        if (event.type == EVENT_KEY) press_key(event.key);
+        if (event.type == EVENT_KEY && !(event.modifiers & MOD_CTRL)) press_key(event.key);
         if (event.type == EVENT_MOUSE_DOWN) click(event.x, event.y);
         if (event.type == EVENT_SCROLL) scroll(event.key);
     }

@@ -5,9 +5,7 @@
 int main(int argc, char **argv) {
     int last = argc > 1 ? to_number(argv[1]) : 10;
     for (int i = 1; i <= last; i++) {
-        print("counter ");
-        print_number(i);
-        print("\n");
+        printf("counter %d\n", i);
         sleep_ms(500);
     }
     return 0;

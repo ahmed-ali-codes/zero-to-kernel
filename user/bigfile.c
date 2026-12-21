@@ -24,8 +24,6 @@ int main(int argc, char **argv) {
             return 1;
         }
     }
-    print("Wrote and checked ");
-    print_number((int)(size / 1024));
-    print(" KB.\n");
+    printf("Wrote and checked %u KB.\n", size / 1024);
     return 0;
 }

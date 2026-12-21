@@ -61,34 +61,49 @@ static void mark(terminal_t *t, int first, int last) {
 }
 
 static void blank_row(terminal_t *t, int row) {
-    for (int col = 0; col < TERMINAL_COLS; col++) t->cells[row][col] = cell(t->color, ' ');
+    for (int col = 0; col < TERMINAL_MAX_COLS; col++) t->cells[row][col] = cell(t->color, ' ');
 }
 
 static void clear(terminal_t *t) {
-    for (int row = 0; row < TERMINAL_ROWS; row++) blank_row(t, row);
+    for (int row = 0; row < TERMINAL_MAX_ROWS; row++) blank_row(t, row);
     t->view = t->row = t->col = 0;
-    mark(t, 0, TERMINAL_ROWS - 1);
+    mark(t, 0, t->rows - 1);
 }
 
 /* New output ends scrolling back */
 static void show_latest(terminal_t *t) {
     if (t->view == 0) return;
     t->view = 0;
-    mark(t, 0, TERMINAL_ROWS - 1);
+    mark(t, 0, t->rows - 1);
+}
+
+/* Move the first row to the history and all others up */
+static void scroll_up(terminal_t *t) {
+    memcpy(t->history[t->history_head], t->cells[0], sizeof(t->cells[0]));
+    t->history_head = (t->history_head + 1) % HISTORY_LINES;
+    if (t->history_count < HISTORY_LINES) t->history_count++;
+    memcpy(t->cells[0], t->cells[1], (uint32_t)(t->rows - 1) * sizeof(t->cells[0]));
+    blank_row(t, t->rows - 1);
+}
+
+/* The opposite, for when there is more room again */
+static void scroll_down(terminal_t *t) {
+    for (int row = t->rows - 1; row > 0; row--) {
+        memcpy(t->cells[row], t->cells[row - 1], sizeof(t->cells[0]));
+    }
+    t->history_head = (t->history_head + HISTORY_LINES - 1) % HISTORY_LINES;
+    t->history_count--;
+    memcpy(t->cells[0], t->history[t->history_head], sizeof(t->cells[0]));
 }
 
 static void next_line(terminal_t *t) {
     mark(t, t->row, t->row);                   /* the cursor leaves this row */
     t->col = 0;
-    if (++t->row < TERMINAL_ROWS) return;
+    if (++t->row < t->rows) return;
 
-    t->row = TERMINAL_ROWS - 1;
-    memcpy(t->history[t->history_head], t->cells[0], sizeof(t->cells[0]));
-    t->history_head = (t->history_head + 1) % HISTORY_LINES;
-    if (t->history_count < HISTORY_LINES) t->history_count++;
-    memcpy(t->cells[0], t->cells[1], sizeof(t->cells) - sizeof(t->cells[0]));
-    blank_row(t, t->row);
-    mark(t, 0, TERMINAL_ROWS - 1);
+    t->row = t->rows - 1;
+    scroll_up(t);
+    mark(t, 0, t->rows - 1);
 }
 
 static void put(terminal_t *t, char c) {
@@ -103,16 +118,16 @@ static void put(terminal_t *t, char c) {
         } else if (t->row > 0) {
             mark(t, t->row, t->row);
             t->row--;
-            t->col = TERMINAL_COLS - 1;
+            t->col = t->cols - 1;
         }
         t->cells[t->row][t->col] = cell(t->color, ' ');
     } else if (c == '\t') {
         int stop = (t->col + TAB_WIDTH) / TAB_WIDTH * TAB_WIDTH;
         while (t->col < stop) t->cells[t->row][t->col++] = cell(t->color, ' ');
-        if (t->col >= TERMINAL_COLS) next_line(t);
+        if (t->col >= t->cols) next_line(t);
     } else {
         t->cells[t->row][t->col++] = cell(t->color, c);
-        if (t->col >= TERMINAL_COLS) next_line(t);
+        if (t->col >= t->cols) next_line(t);
     }
     mark(t, t->row, t->row);
 }
@@ -125,11 +140,48 @@ uint16_t terminal_cell(const terminal_t *t, int row, int col) {
 
 void terminal_init(terminal_t *t) {
     memset(t, 0, sizeof(*t));
+    t->rows  = TERMINAL_ROWS;
+    t->cols  = TERMINAL_COLS;
     t->color = COLOR_LIGHT_GREY;
     clear(t);
 }
 
+static void add_key(terminal_t *t, char key) {
+    if (t->key_head - t->key_tail == KEY_QUEUE) return;        /* full */
+    t->keys[t->key_head % KEY_QUEUE] = key;
+    t->key_head++;
+    task_wake((const void *)t->keys);
+}
+
+void terminal_resize(terminal_t *t, int rows, int cols) {
+    if (rows < TERMINAL_MIN_ROWS || rows > TERMINAL_MAX_ROWS ||
+        cols < TERMINAL_MIN_COLS || cols > TERMINAL_MAX_COLS) return;
+    show_latest(t);
+
+    /* Keep the row with the cursor. If it is the last one, rows that did not
+     * fit any more come back when there is room. */
+    int at_end = t->row == t->rows - 1;
+    while (t->row >= rows) {
+        scroll_up(t);
+        t->row--;
+    }
+    for (int row = t->rows; row < rows; row++) blank_row(t, row);
+    int added = rows - t->rows;
+    t->rows = rows;
+    for (; at_end && added > 0 && t->history_count > 0; added--) {
+        scroll_down(t);
+        t->row++;
+    }
+    t->cols = cols;
+    if (t->col >= cols) t->col = cols - 1;
+    t->dirty_first = 0;
+    t->dirty_last  = rows - 1;
+    if (t->held_by && t->held_by == t->foreground) add_key(t, KEY_RESIZE);
+    screen_update(t);
+}
+
 void terminal_emergency(void) {
+    terminal_resize(&boot_terminal, TERMINAL_ROWS, TERMINAL_COLS);
     emergency = 1;
     screen_emergency();
 }
@@ -179,8 +231,8 @@ void terminal_setcursor(int row, int col) {
     terminal_t *t = own();
     if (!t) return;
     mark(t, t->row, t->row);
-    if (row >= 0 && row < TERMINAL_ROWS) t->row = row;
-    if (col >= 0 && col < TERMINAL_COLS) t->col = col;
+    if (row >= 0 && row < t->rows) t->row = row;
+    if (col >= 0 && col < t->cols) t->col = col;
     mark(t, t->row, t->row);
     screen_update(t);
 }
@@ -188,11 +240,16 @@ void terminal_setcursor(int row, int col) {
 int terminal_row(void) { return own() ? own()->row : 0; }
 int terminal_col(void) { return own() ? own()->col : 0; }
 
+int terminal_size(void) {
+    const terminal_t *t = own();
+    return t ? t->rows * 256 + t->cols : TERMINAL_ROWS * 256 + TERMINAL_COLS;
+}
+
 void terminal_put_at(int row, int col, const char *text, size_t len) {
     terminal_t *t = own();
-    if (!t || row < 0 || row >= TERMINAL_ROWS || col < 0) return;
+    if (!t || row < 0 || row >= t->rows || col < 0) return;
     show_latest(t);
-    for (size_t i = 0; i < len && col < TERMINAL_COLS; i++, col++) {
+    for (size_t i = 0; i < len && col < t->cols; i++, col++) {
         t->cells[row][col] = cell(t->color, text[i]);
     }
     mark(t, row, row);
@@ -208,7 +265,7 @@ void terminal_scroll(terminal_t *t, int lines) {
     if (view < 0) view = 0;
     if (view == t->view) return;
     t->view = view;
-    mark(t, 0, TERMINAL_ROWS - 1);
+    mark(t, 0, t->rows - 1);
     screen_update(t);
 }
 
@@ -221,10 +278,8 @@ void terminal_key(terminal_t *t, char key, int modifiers) {
     else if (key == KEY_DOWN_ARROW && shift)   terminal_scroll(t, -1);
     else if (key == KEY_INTERRUPT) {
         if (t->foreground && t->foreground != t->shell) task_kill(t->foreground);
-    } else if (t->key_head - t->key_tail < KEY_QUEUE) {     /* dropped if full */
-        t->keys[t->key_head % KEY_QUEUE] = key;
-        t->key_head++;
-        task_wake((const void *)t->keys);
+    } else {
+        add_key(t, key);
     }
 }
 

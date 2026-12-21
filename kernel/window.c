@@ -28,7 +28,8 @@ static char new_event[TASK_MAX];     /* wake-up addresses, one per task */
  * The list
  * -------------------------------------------------------------------------- */
 rect_t window_frame(const window_t *w) {
-    return rect(w->x - 1, w->y - TITLE_HEIGHT, w->width + 2, w->height + TITLE_HEIGHT + 1);
+    return rect(w->x - BORDER, w->y - TITLE_HEIGHT, w->width + 2 * BORDER,
+                w->height + TITLE_HEIGHT + BORDER);
 }
 
 rect_t window_content(const window_t *w) {
@@ -37,6 +38,12 @@ rect_t window_content(const window_t *w) {
 
 rect_t window_close_button(const window_t *w) {
     return rect(w->x + w->width - 22, w->y - TITLE_HEIGHT + 4, 18, 16);
+}
+
+rect_t window_minimize_button(const window_t *w) {
+    rect_t r = window_close_button(w);
+    r.x -= r.width + 4;
+    return r;
 }
 
 window_t *window_front(void) {
@@ -69,16 +76,59 @@ void window_move(window_t *w, int x, int y) {
     desktop_redraw(window_frame(w));
 }
 
-void window_raise(window_t *w) {
-    window_t *old = window_front();
-    if (w == old) return;
-    int i = 0;
-    while (window_stack[i] != w) i++;
-    for (; i < window_count - 1; i++) window_stack[i] = window_stack[i + 1];
-    window_stack[window_count - 1] = w;
-    desktop_redraw(window_frame(old));             /* its title bar turns grey */
+void window_resize(window_t *w, int width, int height, int keep_right) {
+    if (!w->min_width) return;
+    width  = limit(width, w->min_width, gfx_width() - 2 * BORDER);
+    height = limit(height, w->min_height, gfx_height() - TASKBAR_HEIGHT - TITLE_HEIGHT - BORDER);
+    if (w->terminal) {                             /* whole characters only */
+        width  = limit(width / FONT_WIDTH, 1, TERMINAL_MAX_COLS) * FONT_WIDTH;
+        height = limit(height / FONT_HEIGHT, 1, TERMINAL_MAX_ROWS) * FONT_HEIGHT;
+    }
+    if (width == w->width && height == w->height) return;
     desktop_redraw(window_frame(w));
+    if (keep_right) w->x += w->width - width;
+    w->width  = width;
+    w->height = height;
+    desktop_redraw(window_frame(w));
+    if (w->terminal) {
+        terminal_resize(w->terminal, height / FONT_HEIGHT, width / FONT_WIDTH);
+    } else {
+        w->size_changed = 1;
+        task_wake(&new_event[w->owner]);
+    }
+}
+
+/* Take a window out of the list. Returns 0 if it was not in there. */
+static int take_out(window_t *w) {
+    int i = 0;
+    while (i < window_count && window_stack[i] != w) i++;
+    if (i == window_count) return 0;
+    window_count--;
+    for (; i < window_count; i++) window_stack[i] = window_stack[i + 1];
+    return 1;
+}
+
+/* Title bars show which window is in front */
+static void redraw_front(void) {
+    if (window_front()) desktop_redraw(window_frame(window_front()));
     redraw_taskbar();
+}
+
+void window_raise(window_t *w) {
+    if (w == window_front()) return;
+    redraw_front();
+    take_out(w);
+    window_stack[window_count++] = w;
+    w->minimized = 0;
+    redraw_front();
+}
+
+void window_minimize(window_t *w) {
+    if (!take_out(w)) return;
+    w->minimized = 1;
+    desktop_redraw(window_frame(w));
+    redraw_front();
+    desktop_forget(w);
 }
 
 window_t *window_new(const char *title, int width, int height) {
@@ -97,28 +147,18 @@ window_t *window_new(const char *title, int width, int height) {
 
     /* Each a bit further down than the last one, as long as it fits */
     int step   = opened++ % 6 * CASCADE;
-    int room_x = gfx_width() - width - 1;
-    int room_y = gfx_height() - TASKBAR_HEIGHT - height - 1;
-    w->x = limit(40 + step, 1, room_x < 1 ? 1 : room_x);
+    int room_x = gfx_width() - width - BORDER;
+    int room_y = gfx_height() - TASKBAR_HEIGHT - height - BORDER;
+    w->x = limit(40 + step, BORDER, room_x < BORDER ? BORDER : room_x);
     w->y = limit(TITLE_HEIGHT + 24 + step, TITLE_HEIGHT, room_y < TITLE_HEIGHT ? TITLE_HEIGHT : room_y);
 
-    if (window_front()) desktop_redraw(window_frame(window_front()));
-    window_stack[window_count++] = w;
-    desktop_redraw(window_frame(w));
-    redraw_taskbar();
+    window_raise(w);
     return w;
 }
 
 void window_remove(window_t *w) {
-    int i = 0;
-    while (i < window_count && window_stack[i] != w) i++;
-    if (i < window_count) {
-        window_count--;
-        for (; i < window_count; i++) window_stack[i] = window_stack[i + 1];
-        desktop_redraw(window_frame(w));
-        if (window_front()) desktop_redraw(window_frame(window_front()));
-        redraw_taskbar();
-    }
+    if (take_out(w)) desktop_redraw(window_frame(w));
+    redraw_front();
     desktop_forget(w);
     if (!w->closed) w->used = 0;
 }
@@ -152,11 +192,18 @@ static int take_event(window_t *w, event_t *event) {
         w->event_count--;
         return 1;
     }
-    if (!w->close_wanted) return 0;
+    if (!w->size_changed && !w->close_wanted) return 0;
     memset(event, 0, sizeof(*event));
     event->window = (int)(w - window_slots);
-    event->type   = EVENT_CLOSE;
-    w->close_wanted = 0;
+    if (w->size_changed) {
+        event->type = EVENT_RESIZE;
+        event->x    = w->width;
+        event->y    = w->height;
+        w->size_changed = 0;
+    } else {
+        event->type = EVENT_CLOSE;
+        w->close_wanted = 0;
+    }
     return 1;
 }
 
@@ -195,10 +242,27 @@ static window_t *own(int id) {
     return w->used && w->owner && w->owner == task_id() ? w : 0;
 }
 
+static int possible_size(int width, int height) {
+    return width >= 1 && height >= 1 && width <= gfx_width() &&
+           height <= gfx_height() - TASKBAR_HEIGHT - TITLE_HEIGHT;
+}
+
+/* Memory for a picture of this size, or NULL */
+static uint32_t *new_pixels(int width, int height) {
+    uint32_t pages = pages_for(width, height);
+    if (pmm_free_kb() < RESERVED_KB + pages * (PAGE_SIZE / 1024)) return 0;
+    uint32_t *pixels = pmm_alloc_pages(pages);
+    if (pixels) memset(pixels, 0, pages * PAGE_SIZE);
+    return pixels;
+}
+
+static void free_content(window_t *w) {
+    pmm_free_pages(w->content.pixels, pages_for(w->content.width, w->content.height));
+}
+
 int window_open(const char *title, int width, int height) {
     if (!desktop_is_on()) return ERR_NO_GRAPHICS;
-    if (width < 1 || height < 1 || width > gfx_width() - 2 ||
-        height > gfx_height() - TASKBAR_HEIGHT - TITLE_HEIGHT - 1) return ERR_FAILED;
+    if (!possible_size(width, height)) return ERR_FAILED;
 
     int count = 0;
     for (int i = 0; i < WINDOW_MAX; i++) {
@@ -206,15 +270,12 @@ int window_open(const char *title, int width, int height) {
     }
     if (count == PER_TASK) return ERR_TOO_MANY;
 
-    uint32_t pages = pages_for(width, height);
-    if (pmm_free_kb() < RESERVED_KB + pages * (PAGE_SIZE / 1024)) return ERR_NO_MEMORY;
-    uint32_t *pixels = pmm_alloc_pages(pages);
+    uint32_t *pixels = new_pixels(width, height);
     if (!pixels) return ERR_NO_MEMORY;
-    memset(pixels, 0, pages * PAGE_SIZE);
 
     window_t *w = window_new(title, width, height);
     if (!w) {
-        pmm_free_pages(pixels, pages);
+        pmm_free_pages(pixels, pages_for(width, height));
         return ERR_TOO_MANY;
     }
     w->owner   = task_id();
@@ -225,28 +286,68 @@ int window_open(const char *title, int width, int height) {
 int window_size(int id, int *width, int *height) {
     const window_t *w = own(id);
     if (!w) return ERR_NOT_FOUND;
-    *width  = w->width;
-    *height = w->height;
+    *width  = w->content.width;
+    *height = w->content.height;
     return 0;
+}
+
+int window_limits(int id, int min_width, int min_height) {
+    window_t *w = own(id);
+    if (!w) return ERR_NOT_FOUND;
+    if (!possible_size(min_width, min_height)) return ERR_FAILED;
+    w->min_width  = min_width;
+    w->min_height = min_height;
+    return 0;
+}
+
+int window_set_size(int id, int width, int height) {
+    window_t *w = own(id);
+    if (!w) return ERR_NOT_FOUND;
+    if (!possible_size(width, height)) return ERR_FAILED;
+
+    int result = 0;
+    if (width != w->content.width || height != w->content.height) {
+        uint32_t *pixels = new_pixels(width, height);
+        if (pixels) {
+            /* Keep the old picture until the program has drawn a new one */
+            surface_t content = surface(pixels, width, height);
+            draw_surface(&content, 0, 0, &w->content);
+            free_content(w);
+            w->content = content;
+        } else {
+            result = ERR_NO_MEMORY;
+        }
+    }
+    /* The user may already want the next size. If not, this is the final one. */
+    if (!w->size_changed) {
+        if (!w->minimized) desktop_redraw(window_frame(w));
+        w->width  = w->content.width;
+        w->height = w->content.height;
+        if (!w->minimized) desktop_redraw(window_frame(w));
+    }
+    return result;
 }
 
 int window_draw(int id, const uint32_t *pixels, rect_t area) {
     window_t *w = own(id);
     if (!w) return ERR_NOT_FOUND;
     /* Limits first: huge numbers would overflow the calculations */
-    if (area.x < 0 || area.y < 0 || area.x > w->width || area.y > w->height ||
-        area.width > w->width || area.height > w->height) return ERR_FAILED;
+    int width = w->content.width, height = w->content.height;
+    if (area.x < 0 || area.y < 0 || area.x > width || area.y > height ||
+        area.width > width || area.height > height) return ERR_FAILED;
     area = rect_overlap(area, w->content.clip);
     for (int y = area.y; y < area.y + area.height; y++) {
-        memcpy(w->content.pixels + y * w->width + area.x, pixels + y * w->width + area.x,
+        memcpy(w->content.pixels + y * width + area.x, pixels + y * width + area.x,
                (uint32_t)area.width * sizeof(uint32_t));
     }
-    desktop_redraw(rect(w->x + area.x, w->y + area.y, area.width, area.height));
+    area = rect_overlap(rect(w->x + area.x, w->y + area.y, area.width, area.height),
+                        window_content(w));
+    if (!w->minimized) desktop_redraw(area);
     return 0;
 }
 
 static void destroy(window_t *w) {
-    pmm_free_pages(w->content.pixels, pages_for(w->width, w->height));
+    free_content(w);
     window_remove(w);
 }
 

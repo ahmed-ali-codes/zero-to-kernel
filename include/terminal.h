@@ -17,14 +17,22 @@
 #include <stdint.h>
 #include "colors.h"
 
-#define TERMINAL_COLS  80
-#define TERMINAL_ROWS  24
+/* The size at the start, and the limits when its window is resized */
+#define TERMINAL_COLS      80
+#define TERMINAL_ROWS      24
+#define TERMINAL_MIN_COLS  40
+#define TERMINAL_MIN_ROWS  8
+#define TERMINAL_MAX_COLS  128
+#define TERMINAL_MAX_ROWS  48
 #define HISTORY_LINES  200
 #define KEY_QUEUE      256             /* a power of 2 */
 
 typedef struct {
-    uint16_t cells[TERMINAL_ROWS][TERMINAL_COLS];     /* (colour << 8) | character */
-    uint16_t history[HISTORY_LINES][TERMINAL_COLS];   /* lines that scrolled off */
+    /* Every cell is (colour << 8) | character. Only the first `rows` and
+     * `cols` are in use. */
+    uint16_t cells[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
+    uint16_t history[HISTORY_LINES][TERMINAL_MAX_COLS];   /* lines that scrolled off */
+    int      rows, cols;
     int      history_head, history_count;
     int      view;                     /* lines scrolled back, 0 = none */
     int      row, col;
@@ -42,6 +50,10 @@ typedef struct {
 extern terminal_t boot_terminal;
 
 void terminal_init(terminal_t *t);
+
+/* Change the number of rows and columns, within the limits. A full-screen
+ * program in the foreground gets KEY_RESIZE. */
+void terminal_resize(terminal_t *t, int rows, int cols);
 
 /* Print to the boot terminal from now on, whichever task is running, and
  * show it on the whole screen. For messages before the system halts. */
@@ -63,6 +75,7 @@ void terminal_printf(const char *fmt, ...);
 void terminal_setcursor(int row, int col);
 int  terminal_row(void);
 int  terminal_col(void);
+int  terminal_size(void);              /* rows * 256 + columns */
 
 /* Write into the grid without moving the cursor, up to the end of the row */
 void terminal_put_at(int row, int col, const char *text, size_t len);

@@ -20,6 +20,7 @@
 #define KEY_PAGE_DOWN    0x16
 #define KEY_F4           0x17
 #define KEY_ESC          0x1B
+#define KEY_RESIZE       0x1C      /* not a key: the terminal has another size */
 
 /* Keys held down at the same time */
 #define MOD_SHIFT        1

@@ -239,6 +239,7 @@ static int system_call(const registers_t *r) {
             return 0;
         case SYS_CURSOR:   return sys_cursor((int)r->ebx, (int)r->ecx);
         case SYS_PUT_AT:   return sys_put_at((int)r->ebx, (int)r->ecx, r->edx, r->esi);
+        case SYS_TEXT_SIZE: return terminal_size();
         case SYS_HOLD:
             terminal_hold(r->ebx != 0);
             return 0;
@@ -260,6 +261,9 @@ static int system_call(const registers_t *r) {
         case SYS_WINDOW_OPEN:  return sys_window_open(r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_WINDOW_DRAW:  return sys_window_draw((int)r->ebx, r->ecx, r->edx);
         case SYS_WINDOW_EVENT: return sys_window_event(r->ebx, (int)r->ecx);
+        case SYS_WINDOW_LIMITS:
+            return window_limits((int)r->ebx, (int)r->ecx, (int)r->edx);
+        case SYS_WINDOW_SIZE:  return window_set_size((int)r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_WINDOW_CLOSE: return window_close((int)r->ebx);
         case SYS_TERMINAL:     return sys_terminal(r->ebx);
 

@@ -42,6 +42,8 @@
 #define SYS_HOLD       14   /* (on)                         make background
                                                             programs wait
                                                             before printing    */
+#define SYS_TEXT_SIZE  33   /* ()                           rows * 256 +
+                                                            columns            */
 /* Files */
 #define SYS_FILE_SIZE   6   /* (path)                       bytes              */
 #define SYS_READ_FILE   7   /* (path, offset, buffer, size) bytes read         */
@@ -82,6 +84,13 @@
 #define SYS_TERMINAL      32   /* (command line)            open a terminal and
                                                             run it there; ""
                                                             for only a shell   */
+
+#define SYS_WINDOW_LIMITS 34   /* (id, width, height)       let the user change
+                                                            the size, but not
+                                                            below this         */
+#define SYS_WINDOW_SIZE   35   /* (id, width, height)       after EVENT_RESIZE:
+                                                            the size of the
+                                                            pixels from now on */
 
 #define POWER_OFF      0
 #define POWER_RESTART  1
@@ -140,6 +149,7 @@ typedef enum {
     EVENT_MOUSE_MOVE,
     EVENT_SCROLL,                   /* key: steps, positive = towards the user */
     EVENT_CLOSE,                    /* the user wants the window to go away */
+    EVENT_RESIZE,                   /* x, y: wanted width and height */
 } event_type_t;
 
 typedef struct {

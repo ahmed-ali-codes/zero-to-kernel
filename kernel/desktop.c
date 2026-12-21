@@ -32,6 +32,7 @@
 #define COLOR_ACTIVE   0x2F6FDE
 #define COLOR_INACTIVE 0x5A6472
 #define COLOR_FRAME    0x11161C
+#define COLOR_BORDER   0x3A4452
 #define COLOR_TEXT     0xFFFFFF
 #define COLOR_DIM      0xC3CAD3
 #define COLOR_CLOSE    0xD64541
@@ -111,13 +112,15 @@ static rect_t clock_area(void) {
 
 /* The button of the window in this slot; they shrink if there are many */
 static rect_t window_button(const window_t *w) {
-    int index = 0;
-    for (const window_t *other = window_slots; other < w; other++) {
-        if (other->used && !other->closed) index++;
+    int index = 0, count = 0;
+    for (const window_t *other = window_slots; other < window_slots + WINDOW_MAX; other++) {
+        if (!other->used || other->closed) continue;
+        if (other < w) index++;
+        count++;
     }
     rect_t last = launcher_button(LAUNCHERS - 1);
     int start = last.x + last.width + 4 * GAP;
-    int width = window_count ? (clock_area().x - start) / window_count - GAP : 0;
+    int width = (clock_area().x - start) / (count ? count : 1) - GAP;
     if (width > WINDOW_BUTTON) width = WINDOW_BUTTON;
     return rect(start + index * (width + GAP), bar().y + 4, width, TASKBAR_HEIGHT - 8);
 }
@@ -163,11 +166,50 @@ static const char *const pointer[POINTER_HEIGHT] = {     /* # = white, . = black
 };
 static int mouse_x, mouse_y;
 
+/* Sides of a window that move when it is dragged here */
+#define SIDE_LEFT     1
+#define SIDE_RIGHT    2
+#define SIDE_BOTTOM   4
+#define CORNER        14
+#define ARROW_SIZE    9                  /* from the middle to the edge */
+static int sides = 0;                    /* 0 = the normal pointer */
+
 static rect_t pointer_area(void) {
+    if (sides) {
+        return rect(mouse_x - ARROW_SIZE, mouse_y - ARROW_SIZE, 2 * ARROW_SIZE + 1, 2 * ARROW_SIZE + 1);
+    }
     return rect(mouse_x, mouse_y, POINTER_WIDTH, POINTER_HEIGHT);
 }
 
+/* An arrow with two heads, in the directions the sides can move */
+static void draw_arrow(int x, int y, uint32_t color) {
+    int left_right = (sides & (SIDE_LEFT | SIDE_RIGHT)) != 0, down = (sides & SIDE_BOTTOM) != 0;
+    int length = left_right && down ? 5 : 7;
+    int dx = left_right ? length : 0, dy = down ? length : 0;
+    if (sides & SIDE_LEFT) dx = -dx;
+    draw_line(&screen, x - dx, y - dy, x + dx, y + dy, color);
+
+    for (int end = -1; end <= 1; end += 2) {
+        int tip_x = x + end * dx, tip_y = y + end * dy;
+        int back_x = dx > 0 ? -4 * end : 4 * end, back_y = -4 * end;
+        if (left_right && down) {
+            draw_line(&screen, tip_x, tip_y, tip_x + back_x, tip_y, color);
+            draw_line(&screen, tip_x, tip_y, tip_x, tip_y + back_y, color);
+        } else {
+            for (int side = -1; side <= 1; side += 2) {
+                draw_line(&screen, tip_x, tip_y, tip_x + (left_right ? back_x : 3 * side),
+                          tip_y + (left_right ? 3 * side : back_y), color);
+            }
+        }
+    }
+}
+
 static void draw_pointer(void) {
+    if (sides) {
+        for (int i = 0; i < 9; i++) draw_arrow(mouse_x + i % 3 - 1, mouse_y + i / 3 - 1, 0x000000);
+        draw_arrow(mouse_x, mouse_y, 0xFFFFFF);
+        return;
+    }
     rect_t r = rect_overlap(pointer_area(), screen.clip);
     for (int y = r.y; y < r.y + r.height; y++) {
         for (int x = r.x; x < r.x + r.width; x++) {
@@ -217,13 +259,15 @@ static void draw_window(const window_t *w) {
     rect_t frame = window_frame(w);
     if (rect_is_empty(rect_overlap(frame, screen.clip))) return;
 
+    draw_rect(&screen, frame, COLOR_BORDER);
     draw_border(&screen, frame, COLOR_FRAME);
     draw_rect(&screen, rect(frame.x, frame.y, frame.width, TITLE_HEIGHT),
               front ? COLOR_ACTIVE : COLOR_INACTIVE);
 
-    /* The title must not run into the close button */
-    rect_t close = window_close_button(w), all = screen.clip;
-    screen.clip = rect_overlap(all, rect(w->x, frame.y, close.x - w->x - 4, TITLE_HEIGHT));
+    /* The title must not run into the buttons */
+    rect_t close = window_close_button(w), minimize = window_minimize_button(w);
+    rect_t all = screen.clip;
+    screen.clip = rect_overlap(all, rect(w->x, frame.y, minimize.x - w->x - 4, TITLE_HEIGHT));
     draw_text(&screen, w->x + 8, frame.y + 4, w->title, front ? COLOR_TEXT : COLOR_DIM);
     screen.clip = all;
 
@@ -233,8 +277,20 @@ static void draw_window(const window_t *w) {
         draw_line(&screen, close.x + 12 + i, close.y + 4, close.x + 4 + i, close.y + 12, COLOR_TEXT);
     }
 
-    if (w->terminal) draw_terminal(w);
-    else draw_surface(&screen, w->x, w->y, &w->content);
+    draw_rect(&screen, minimize, COLOR_BUTTON);
+    draw_rect(&screen, rect(minimize.x + 4, minimize.y + 11, minimize.width - 8, 2), COLOR_TEXT);
+
+    if (w->terminal) {
+        draw_terminal(w);
+        return;
+    }
+    /* After a change of size, the picture can be too large or too small */
+    screen.clip = rect_overlap(all, window_content(w));
+    if (w->content.width < w->width || w->content.height < w->height) {
+        draw_rect(&screen, window_content(w), COLOR_FRAME);
+    }
+    draw_surface(&screen, w->x, w->y, &w->content);
+    screen.clip = all;
 }
 
 static void draw_button(rect_t r, const char *label, uint32_t color) {
@@ -251,9 +307,10 @@ static void draw_taskbar(void) {
     for (int i = 0; i < LAUNCHERS; i++) {
         draw_button(launcher_button(i), launchers[i].label, COLOR_BUTTON);
     }
-    for (int i = 0; i < window_count; i++) {
-        const window_t *w = window_stack[i];
-        draw_button(window_button(w), w->title, w == window_front() ? COLOR_ACTIVE : COLOR_INACTIVE);
+    for (const window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
+        if (!w->used || w->closed) continue;
+        draw_button(window_button(w), w->title, w == window_front() ? COLOR_ACTIVE
+                                                : w->minimized ? COLOR_BUTTON : COLOR_INACTIVE);
     }
     draw_text(&screen, clock_area().x + GAP, bar().y + 8, clock_text, COLOR_TEXT);
 }
@@ -287,7 +344,7 @@ static void draw_changes(void) {
         if (!t || t->dirty_last < t->dirty_first) continue;
         desktop_redraw(rect(w->x, w->y + t->dirty_first * FONT_HEIGHT, w->width,
                             (t->dirty_last - t->dirty_first + 1) * FONT_HEIGHT));
-        t->dirty_first = TERMINAL_ROWS;
+        t->dirty_first = TERMINAL_MAX_ROWS;
         t->dirty_last  = -1;
     }
     for (int i = 0; i < part_count; i++) draw_part(parts[i]);
@@ -306,9 +363,11 @@ static void print_in(terminal_t *t, const char *text) {
 }
 
 static int add_terminal(terminal_t *t, const char *command) {
-    window_t *w = window_new("Terminal", TERMINAL_COLS * FONT_WIDTH, TERMINAL_ROWS * FONT_HEIGHT);
+    window_t *w = window_new("Terminal", t->cols * FONT_WIDTH, t->rows * FONT_HEIGHT);
     if (!w) return ERR_TOO_MANY;
-    w->terminal = t;
+    w->terminal   = t;
+    w->min_width  = TERMINAL_MIN_COLS * FONT_WIDTH;
+    w->min_height = TERMINAL_MIN_ROWS * FONT_HEIGHT;
     int id = program_start_shell(t, command);
     if (id < 0) {
         w->terminal = 0;
@@ -383,13 +442,46 @@ static void launch(int index) {
 static window_t *dragged = 0;            /* its title bar is held */
 static window_t *grabbed = 0;            /* its content is held */
 static window_t *closing = 0;            /* its close button is held */
+static window_t *minimizing = 0;         /* its minimize button is held */
+static window_t *resized = 0;            /* its border is held, at `sides` */
 static int drag_x, drag_y;               /* from the pointer to the window */
+static int drag_width, drag_height;      /* the size if the pointer were at 0, 0 */
 static int button = 0;
 
 void desktop_forget(const void *window) {
     if (dragged == window) dragged = 0;
     if (grabbed == window) grabbed = 0;
     if (closing == window) closing = 0;
+    if (minimizing == window) minimizing = 0;
+    if (resized == window) resized = 0;
+}
+
+/* The sides of the window at the pointer that can be dragged there */
+static int sides_here(void) {
+    const window_t *w = window_at(mouse_x, mouse_y);
+    if (!w || !w->min_width || rect_has(bar(), mouse_x, mouse_y)) return 0;
+    int from_left = mouse_x - w->x, from_right = w->x + w->width - 1 - mouse_x;
+    int from_bottom = w->y + w->height - 1 - mouse_y;
+    int found = (from_left < 0 ? SIDE_LEFT : 0) | (from_right < 0 ? SIDE_RIGHT : 0) |
+                (from_bottom < 0 ? SIDE_BOTTOM : 0);
+    if (!found) return 0;
+    if (from_bottom < CORNER) found |= SIDE_BOTTOM;           /* near a corner: both */
+    if ((found & SIDE_BOTTOM) && from_left < CORNER)  found |= SIDE_LEFT;
+    if ((found & SIDE_BOTTOM) && from_right < CORNER) found |= SIDE_RIGHT;
+    return found;
+}
+
+/* The pointer shows them */
+static void update_sides(void) {
+    desktop_redraw(pointer_area());
+    sides = sides_here();
+    desktop_redraw(pointer_area());
+}
+
+static void drag_border(void) {
+    int dx = sides & SIDE_LEFT ? -mouse_x : sides & SIDE_RIGHT ? mouse_x : 0;
+    int dy = sides & SIDE_BOTTOM ? mouse_y : 0;
+    window_resize(resized, drag_width + dx, drag_height + dy, sides & SIDE_LEFT);
 }
 
 static void ask_to_close(window_t *w) {
@@ -419,9 +511,10 @@ static void press_taskbar(void) {
     for (int i = 0; i < LAUNCHERS; i++) {
         if (rect_has(launcher_button(i), mouse_x, mouse_y)) launch(i);
     }
-    for (int i = 0; i < window_count; i++) {
-        if (!rect_has(window_button(window_stack[i]), mouse_x, mouse_y)) continue;
-        window_raise(window_stack[i]);
+    for (window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
+        if (!w->used || w->closed || !rect_has(window_button(w), mouse_x, mouse_y)) continue;
+        if (w == window_front()) window_minimize(w);
+        else window_raise(w);
         return;
     }
 }
@@ -434,11 +527,20 @@ static void press(void) {
     window_t *w = window_at(mouse_x, mouse_y);
     if (!w) return;
     window_raise(w);
+    update_sides();
     if (rect_has(window_close_button(w), mouse_x, mouse_y)) {
         closing = w;
+    } else if (rect_has(window_minimize_button(w), mouse_x, mouse_y)) {
+        minimizing = w;
     } else if (rect_has(window_content(w), mouse_x, mouse_y)) {
         grabbed = w;
         send_mouse(w, EVENT_MOUSE_DOWN, 0);
+    } else if (sides) {
+        resized     = w;
+        drag_width  = w->width + (sides & SIDE_LEFT ? mouse_x : -mouse_x);
+        drag_height = w->height - mouse_y;
+        if (!(sides & (SIDE_LEFT | SIDE_RIGHT))) drag_width = w->width;
+        if (!(sides & SIDE_BOTTOM)) drag_height = w->height;
     } else {
         dragged = w;
         drag_x  = w->x - mouse_x;
@@ -449,7 +551,11 @@ static void press(void) {
 static void release(void) {
     if (grabbed) send_mouse(grabbed, EVENT_MOUSE_UP, 0);
     if (closing && rect_has(window_close_button(closing), mouse_x, mouse_y)) ask_to_close(closing);
-    dragged = grabbed = closing = 0;
+    if (minimizing && rect_has(window_minimize_button(minimizing), mouse_x, mouse_y)) {
+        window_minimize(minimizing);
+    }
+    dragged = grabbed = closing = minimizing = resized = 0;
+    update_sides();
 }
 
 static int within(int value, int size) {
@@ -462,10 +568,12 @@ static void handle_mouse(int dx, int dy, int wheel, int left_button) {
         desktop_redraw(pointer_area());
         mouse_x = within(mouse_x + dx, screen.width);
         mouse_y = within(mouse_y + dy, screen.height);
+        if (!button) sides = sides_here();
         desktop_redraw(pointer_area());
 
         window_t *w = grabbed ? grabbed : window_at(mouse_x, mouse_y);
         if (dragged) window_move(dragged, mouse_x + drag_x, mouse_y + drag_y);
+        else if (resized) drag_border();
         else if (w && (grabbed || rect_has(window_content(w), mouse_x, mouse_y))) {
             send_mouse(w, EVENT_MOUSE_MOVE, 0);
         }

@@ -3,7 +3,7 @@
  *
  * Purpose : Simple heap allocator API. Provides kmalloc/kfree and basic
  *           memory utility functions (memset, memcpy, strlen, etc.).
- *           The heap lives in a region defined by the linker script.
+ *           The heap grows as needed until the RAM is used up.
  * ============================================================================ */
 
 #ifndef MEMORY_H
@@ -16,16 +16,13 @@
  * Heap allocator
  * -------------------------------------------------------------------------- */
 
-/* Initialise the heap — call once during kernel startup */
-void memory_init(void);
-
 /* Allocate `size` bytes from the heap. Returns NULL if out of memory. */
 void *kmalloc(size_t size);
 
 /* Free a previously allocated block. */
 void kfree(void *ptr);
 
-/* Print heap usage statistics to the terminal */
+/* Print RAM and heap usage statistics to the terminal */
 void memory_print_stats(void);
 
 /* --------------------------------------------------------------------------

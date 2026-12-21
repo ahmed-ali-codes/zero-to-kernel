@@ -1,0 +1,121 @@
+/* ============================================================================
+ * kernel/ramfs.c — In-Memory Filesystem Backend
+ *
+ * Purpose : Keeps files on the heap. Used when no disk is attached, so
+ *           everything is lost at power off. Files may be as large as the
+ *           free RAM allows.
+ * ============================================================================ */
+
+#include "../include/filesystem.h"
+#include "../include/memory.h"
+#include "../include/pmm.h"
+
+typedef struct node {
+    char         path[FS_MAX_FILENAME];
+    char        *data;
+    uint32_t     size;
+    int          is_dir;
+    struct node *next;
+} node_t;
+
+static node_t *nodes = 0;
+
+static node_t *find(const char *path) {
+    for (node_t *n = nodes; n; n = n->next) {
+        if (strcmp(n->path, path) == 0) return n;
+    }
+    return 0;
+}
+
+/* Name of `n` inside `dir`, or NULL if it is not directly in there */
+static const char *child_name(const node_t *n, const char *dir) {
+    size_t len = strcmp(dir, "/") == 0 ? 0 : strlen(dir);
+    if (strncmp(n->path, dir, len) != 0 || n->path[len] != '/') return 0;
+    const char *name = n->path + len + 1;
+    return strchr(name, '/') ? 0 : name;
+}
+
+static void fill_info(const node_t *n, fs_info_t *info) {
+    strcpy(info->name, strrchr(n->path, '/') + 1);
+    info->size   = (int)n->size;
+    info->is_dir = n->is_dir;
+}
+
+static int ram_stat(const char *path, fs_info_t *info) {
+    node_t *n = find(path);
+    if (!n) return FS_NOT_FOUND;
+    fill_info(n, info);
+    return FS_OK;
+}
+
+static int ram_create(const char *path, int is_dir) {
+    node_t *n = kmalloc(sizeof(*n));
+    if (!n) return FS_NO_SPACE;
+    memset(n, 0, sizeof(*n));
+    strcpy(n->path, path);
+    n->is_dir = is_dir;
+    n->next   = nodes;
+    nodes     = n;
+    return FS_OK;
+}
+
+static int ram_read(const char *path, uint32_t offset, void *buf, uint32_t len) {
+    node_t *n = find(path);
+    if (!n) return FS_NOT_FOUND;
+    if (offset >= n->size) return 0;
+    if (len > n->size - offset) len = n->size - offset;
+    memcpy(buf, n->data + offset, len);
+    return (int)len;
+}
+
+static int ram_write(const char *path, const void *data, uint32_t len) {
+    node_t *n = find(path);
+    if (!n) return FS_NOT_FOUND;
+    char *copy = 0;
+    if (len > 0) {
+        copy = kmalloc(len);
+        if (!copy) return FS_NO_SPACE;
+        memcpy(copy, data, len);
+    }
+    kfree(n->data);
+    n->data = copy;
+    n->size = len;
+    return FS_OK;
+}
+
+static int ram_remove(const char *path) {
+    node_t *n = find(path);
+    if (!n) return FS_NOT_FOUND;
+    if (n->is_dir) {
+        for (node_t *c = nodes; c; c = c->next) {
+            if (child_name(c, path)) return FS_NOT_EMPTY;
+        }
+    }
+    node_t **link = &nodes;
+    while (*link != n) link = &(*link)->next;
+    *link = n->next;
+    kfree(n->data);
+    kfree(n);
+    return FS_OK;
+}
+
+static int ram_list(const char *dir, fs_visit_t visit, void *ctx) {
+    for (node_t *n = nodes; n; n = n->next) {
+        if (child_name(n, dir)) {
+            fs_info_t info;
+            fill_info(n, &info);
+            visit(&info, ctx);
+        }
+    }
+    return FS_OK;
+}
+
+static void ram_space(uint32_t *total_kb, uint32_t *free_kb) {
+    *total_kb = pmm_ram_kb();
+    *free_kb  = pmm_free_kb();
+}
+
+const fs_backend_t ramfs_backend = {
+    "RAM (lost at power off)",
+    ram_stat, ram_create, ram_read, ram_write, ram_remove, ram_list, ram_space
+};

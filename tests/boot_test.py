@@ -4,9 +4,11 @@
 Usage: python3 tests/boot_test.py [iso] [qemu-binary]
 
 Keys are sent through the QEMU monitor. Output is read from the serial port,
-where MiniOS mirrors everything it prints.
+where MiniOS mirrors everything it prints. Several machines run side by side,
+some with a new disk and one without a disk.
 """
 
+import concurrent.futures
 import datetime
 import os
 import re
@@ -20,6 +22,9 @@ import time
 BOOT_TIMEOUT = 60
 REPLY_TIMEOUT = 20
 PROMPT = "minios:/root> "
+MAKE_DISK = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "..", "tools", "make_disk.sh")
+BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 
 KEYS = {
     " ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus",
@@ -28,15 +33,17 @@ KEYS = {
 
 
 class MiniOS:
-    def __init__(self, iso, qemu, workdir):
+    def __init__(self, iso, qemu, workdir, ram="32M", disk=None):
+        os.makedirs(workdir)
+        self.disk = disk
         self.log_path = os.path.join(workdir, "serial.log")
         monitor_path = os.path.join(workdir, "monitor")
         self.position = 0
         self.process = subprocess.Popen([
-            qemu, "-cdrom", iso, "-m", "32M", "-display", "none",
+            qemu, "-cdrom", iso, "-boot", "d", "-m", ram, "-display", "none",
             "-no-reboot", "-serial", "file:" + self.log_path,
             "-monitor", "unix:%s,server=on,wait=off" % monitor_path,
-        ])
+        ] + (["-drive", "file=%s,format=raw,if=ide,index=0" % disk] if disk else []))
         self.monitor = socket.socket(socket.AF_UNIX)
         deadline = time.time() + REPLY_TIMEOUT
         while True:
@@ -96,9 +103,37 @@ def expect(text, wanted):
     assert wanted in text, "expected %r in:\n%s" % (wanted, text)
 
 
-def test_boot(vm):
+def linux(*command):
+    """Run a disk tool on this computer; return its output."""
+    env = dict(os.environ, PATH=os.environ["PATH"] + ":/usr/sbin:/sbin")
+    result = subprocess.run(command, env=env, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT)
+    text = result.stdout.decode("utf-8", "replace")
+    assert result.returncode == 0, "%s failed:\n%s" % (command[0], text)
+    return text
+
+
+def boot(vm):
     text = vm.wait_for(re.escape(PROMPT), BOOT_TIMEOUT)
     assert text.count("[ OK ]") == 8, "a subsystem did not start:\n" + text
+    return text
+
+
+def test_boot(vm):
+    expect(boot(vm), "Filesystem on disk (FAT16)")
+
+
+def test_boot_without_disk(vm):
+    text = boot(vm)
+    expect(text, "32 MB RAM")
+    expect(text, "Filesystem in RAM")
+    expect(vm.run("disk"), "lost at power off")
+
+
+def test_all_ram(vm):
+    expect(boot(vm), "128 MB RAM")
+    free = int(re.search(r"RAM free +: (\d+) KB", vm.run("memo")).group(1))
+    assert free > 120 * 1024, "only %d KB free" % free
 
 
 def test_files(vm):
@@ -118,7 +153,7 @@ def test_calc(vm):
 def test_long_input(vm):
     expect(vm.run("todo add " + "a" * 200), "Task added.")
     expect(vm.run("calc 1+" + "1" * 200), "Invalid expression")
-    expect(vm.run("laf"), "1 item(s)")
+    expect(vm.run("wrt ok"), "ok")
 
 
 def test_directories(vm):
@@ -150,37 +185,102 @@ def test_date(vm):
     assert abs((now - shown).total_seconds()) < 60, "wrong time: " + text
 
 
+def test_big_file(vm):
+    """The file was put on the disk by Linux; Linux checks the copy later."""
+    expect(vm.run("cpy /Big_Text_From_Linux.txt Copy_With_Long_Name.txt"), "Copied")
+    expect(vm.run("cnt Copy_With_Long_Name.txt"),
+           "Lines : 12000\nWords : 72000\nBytes : %d" % len(BIG_TEXT))
+    expect(vm.run("btm Copy_With_Long_Name.txt 1"), "Line 12000: line 12000 of a big file")
+
+
+def test_paths(vm):
+    expect(vm.run("see ../root//d/.././a.txt"), "one two")
+    expect(vm.run("new " + "a" * 70 + ".txt"), "path too long")
+
+
+def test_big_file_on_linux(vm):
+    copied = linux("mcopy", "-i", vm.disk, "::/root/Copy_With_Long_Name.txt", "-")
+    assert copied == BIG_TEXT, "the copy differs from the original"
+
+
 def test_power_off(vm):
     vm.type("bye\n")
     vm.process.wait(REPLY_TIMEOUT)
     assert vm.process.returncode == 0
+    if vm.disk:
+        linux("fsck.fat", "-n", vm.disk)
 
 
-# In order: one machine runs them all, and power off has to come last
-TESTS = [test_boot, test_files, test_calc, test_long_input, test_directories,
-         test_editor_cursor, test_date, test_power_off]
+def test_after_reboot(vm):
+    boot(vm)
+    expect(vm.run("see a.txt"), "one two")
+    expect(vm.run("see e.txt"), "\nhello\nen\n")
+    expect(vm.run("del d/x.txt"), "Deleted")
+    expect(vm.run("deld d"), "Directory deleted")
+
+
+# Each list runs in order on one machine
+FILE_TESTS = [test_boot, test_files, test_directories, test_paths,
+              test_editor_cursor, test_power_off]
+REBOOT_TESTS = [test_after_reboot, test_power_off]
+RAM_TESTS = [test_all_ram, test_big_file, test_power_off, test_big_file_on_linux]
+NO_DISK_TESTS = [test_boot_without_disk, test_files, test_calc,
+                 test_long_input, test_directories, test_date, test_power_off]
+
+
+def run_tests(tests, *machine, **options):
+    """Run tests on one machine. Returns True if all passed."""
+    vm = MiniOS(*machine, **options)
+    try:
+        for test in tests:
+            try:
+                test(vm)
+            except (AssertionError, subprocess.TimeoutExpired) as error:
+                print("FAIL  %s\n%s\n----- full output -----\n%s"
+                      % (test.__name__, error, vm.output()), flush=True)
+                return False
+            print("ok    " + test.__name__, flush=True)
+    finally:
+        if vm.process.poll() is None:
+            vm.process.kill()
+            vm.process.wait()
+    return True
+
+
+def new_disk(workdir, name):
+    disk = os.path.join(workdir, name)
+    big = disk + ".txt"
+    linux(MAKE_DISK, disk, "16M")
+    with open(big, "w") as f:
+        f.write(BIG_TEXT)
+    linux("mcopy", "-i", disk, big, "::/Big_Text_From_Linux.txt")
+    return disk
 
 
 def main():
     iso = sys.argv[1] if len(sys.argv) > 1 else "iso/minios.iso"
     qemu = sys.argv[2] if len(sys.argv) > 2 else "qemu-system-i386"
     with tempfile.TemporaryDirectory() as workdir:
-        vm = MiniOS(iso, qemu, workdir)
-        try:
-            for test in TESTS:
-                try:
-                    test(vm)
-                except (AssertionError, subprocess.TimeoutExpired) as error:
-                    print("FAIL  %s\n%s" % (test.__name__, error))
-                    print("----- full output -----\n" + vm.output())
-                    return 1
-                print("ok    " + test.__name__, flush=True)
-        finally:
-            if vm.process.poll() is None:
-                vm.process.kill()
-                vm.process.wait()
-    print("All %d tests passed." % len(TESTS))
-    return 0
+        def machine(name, tests, **options):
+            return run_tests(tests, iso, qemu, os.path.join(workdir, name), **options)
+
+        def files():
+            disk = new_disk(workdir, "files.img")
+            return (machine("files", FILE_TESTS, disk=disk) and
+                    machine("reboot", REBOOT_TESTS, disk=disk))
+
+        def ram():
+            disk = new_disk(workdir, "ram.img")
+            return machine("ram", RAM_TESTS, disk=disk, ram="128M")
+
+        def no_disk():
+            return machine("no-disk", NO_DISK_TESTS)
+
+        groups = [files, ram, no_disk]
+        with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
+            passed = all(list(pool.map(lambda group: group(), groups)))
+    print("All tests passed." if passed else "Some tests FAILED.")
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

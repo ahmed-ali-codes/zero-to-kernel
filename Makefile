@@ -8,12 +8,15 @@
 #   make         — build iso/minios.iso
 #   make iso     — same as above
 #   make run     — build and launch in QEMU
-#   make clean   — remove all build output
+#   make clean   — remove all build output (keeps the disk)
+#   make disk    — create the disk image if there is none
+#   make newdisk — replace the disk with an empty one (deletes your files!)
 #   make debug   — launch in QEMU with GDB stub on port 1234
 #   make test    — boot in QEMU without a window and check the shell
 #
 # Options:
 #   RAM=128M     — memory given to the virtual machine (default 32M)
+#   DISK=256M    — size of a new disk, 16M to 2047M (default 64M)
 #
 # Requirements (install via bootstrap.sh):
 #   i686-elf-gcc   cross-compiler (on Linux the system gcc also works)
@@ -21,6 +24,7 @@
 #   nasm           assembler
 #   qemu-system-i386 (or x86_64)
 #   grub-mkrescue + xorriso
+#   mkfs.fat (dosfstools) + mtools
 # ============================================================================
 
 # --------------------------------------------------------------------------
@@ -43,6 +47,10 @@ NASM     := nasm
 
 # Memory for the virtual machine, e.g. make run RAM=128M
 RAM      ?= 32M
+
+# Hard disk, kept between runs. The size only matters when it is created.
+DISK     ?= 64M
+DISK_IMG := disk/minios.img
 
 # Homebrew installs GRUB tools as i686-elf-grub-mkrescue on macOS
 GRUB_MKRESCUE := $(shell command -v i686-elf-grub-mkrescue 2>/dev/null || \
@@ -78,7 +86,11 @@ CFLAGS := \
     -Iinclude           \
     -fno-stack-protector\
     -fno-pie            \
-    -m32
+    -fno-strict-aliasing\
+    -m32                \
+    -march=i686         \
+    -mgeneral-regs-only \
+    -MMD -MP
 
 NASMFLAGS := -f elf32
 
@@ -97,6 +109,7 @@ ASM_SRCS := \
 C_SRCS := \
     kernel/kernel.c     \
     kernel/screen.c     \
+    kernel/pmm.c        \
     kernel/memory.c     \
     kernel/gdt.c        \
     kernel/idt.c        \
@@ -108,6 +121,9 @@ C_SRCS := \
     kernel/mouse.c      \
     kernel/editor.c     \
     kernel/shell.c      \
+    kernel/ata.c        \
+    kernel/fat.c        \
+    kernel/ramfs.c      \
     kernel/filesystem.c
 
 # --------------------------------------------------------------------------
@@ -176,12 +192,28 @@ $(BUILD_DIR)/boot/%.o: boot/%.asm
 # --------------------------------------------------------------------------
 # Run in QEMU
 # --------------------------------------------------------------------------
+QEMU_MACHINE = -cdrom $(ISO_DIR)/minios.iso -boot d -m $(RAM) -vga std \
+               -drive file=$(DISK_IMG),format=raw,if=ide,index=0,media=disk
+
 .PHONY: run
-run: iso
+run: iso disk
 	@echo "  [QEMU] Booting MiniOS..."
-	@$(QEMU) -cdrom $(ISO_DIR)/minios.iso -m $(RAM) -serial stdio \
-	         -vga std \
-	         $(QEMU_DISPLAY)
+	@$(QEMU) $(QEMU_MACHINE) -serial stdio $(QEMU_DISPLAY)
+
+# --------------------------------------------------------------------------
+# Hard disk image
+# --------------------------------------------------------------------------
+.PHONY: disk newdisk
+disk: | $(DISK_IMG)
+
+$(DISK_IMG):
+	@echo "  [DISK] Creating $(DISK_IMG) ($(DISK))..."
+	@mkdir -p $(dir $@)
+	@tools/make_disk.sh $@ $(DISK)
+
+newdisk:
+	@rm -f $(DISK_IMG)
+	@$(MAKE) --no-print-directory disk
 
 # --------------------------------------------------------------------------
 # Test: boot without a window, type commands, check the replies
@@ -194,13 +226,11 @@ test: iso
 # Debug: QEMU with GDB stub
 # --------------------------------------------------------------------------
 .PHONY: debug
-debug: iso
+debug: iso disk
 	@echo "  [QEMU] Debug mode — GDB on port 1234"
 	@echo "         Connect with: gdb build/kernel.elf"
 	@echo "         Then:         target remote :1234"
-	@$(QEMU) -cdrom $(ISO_DIR)/minios.iso -m $(RAM) \
-	         -vga std \
-	         $(QEMU_DISPLAY) \
+	@$(QEMU) $(QEMU_MACHINE) $(QEMU_DISPLAY) \
 	         -d int,cpu_reset \
 	         -s -S
 
@@ -212,3 +242,6 @@ clean:
 	@echo "  [CLN]  Removing build output..."
 	@rm -rf $(BUILD_DIR) $(ISO_DIR)
 	@echo "  [CLN]  Done."
+
+# Header dependencies written by the compiler
+-include $(C_OBJS:.o=.d)

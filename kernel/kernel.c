@@ -8,17 +8,18 @@
  * Boot sequence:
  *   1. Screen driver     — so we can print anything
  *   2. Print boot banner
- *   3. Memory manager    — heap must exist before GDT/IDT (uses memset)
+ *   3. Memory manager    — find out how much RAM there is
  *   4. GDT               — protected mode segments
  *   5. IDT               — interrupt gates
  *   6. PIC               — remap hardware IRQs away from exceptions
- *   7. Keyboard driver   — register IRQ1 handler
- *   8. Filesystem        — clear the in-memory file table
+ *   7. Timer, keyboard and mouse drivers
+ *   8. Filesystem        — on the disk, or in RAM if there is none
  *   9. Shell             — enter the command loop (never returns)
  * ============================================================================ */
 
 #include "../include/screen.h"
 #include "../include/memory.h"
+#include "../include/pmm.h"
 #include "../include/gdt.h"
 #include "../include/idt.h"
 #include "../include/pic.h"
@@ -68,12 +69,9 @@ static void ok(const char *name) {
  *
  * Parameters passed by GRUB (from boot.asm):
  *   magic — should be 0x2BADB002 (Multiboot magic)
- *   mbi   — pointer to multiboot_info_t struct (unused in v1.0)
+ *   mbi   — address of the multiboot info, which has the memory map
  * -------------------------------------------------------------------------- */
 void kernel_main(unsigned int magic, unsigned int mbi) {
-    (void)magic;
-    (void)mbi;
-
     /* 1. Screen — must be first so all subsequent prints work */
     terminal_init();
     terminal_clear();
@@ -83,8 +81,17 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     terminal_writestring("\n Initialising subsystems...\n\n");
 
     /* 3. Memory manager */
-    memory_init();
-    ok("Memory manager (256 KiB heap)");
+    if (pmm_init(magic, mbi) < 0) {
+        terminal_writestring(" No memory map from the boot loader. System halted.\n");
+        for (;;) __asm__ volatile ("cli; hlt");
+    }
+    char text[48], number[12];
+    /* Round up: the BIOS keeps a little for itself */
+    utoa((pmm_ram_kb() + 1023) / 1024, number, 10);
+    strcpy(text, "Memory manager (");
+    strcat(text, number);
+    strcat(text, " MB RAM)");
+    ok(text);
 
     /* 4. GDT */
     gdt_install();
@@ -111,8 +118,7 @@ void kernel_main(unsigned int magic, unsigned int mbi) {
     ok("PS/2 Mouse driver with scroll wheel (IRQ12)");
 
     /* 10. Filesystem */
-    fs_init();
-    ok("In-memory filesystem (32 files x 256 B)");
+    ok(fs_init());
 
     /* Boot complete */
     terminal_writestring("\n");

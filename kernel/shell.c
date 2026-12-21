@@ -12,13 +12,14 @@
 #include "../include/timer.h"
 #include "../include/rtc.h"
 #include "../include/power.h"
-#include "../include/pic.h"
+#include "../include/pmm.h"
 
 #define INPUT_MAX 256
 #define PATH_MAX  FS_MAX_FILENAME
 
 static char input_buf[INPUT_MAX];
-static char text_buf[FS_MAX_FILESIZE];
+#define TEXT_MAX  1024 /* longest line typed into "write", "notes" and "fm" */
+static char text_buf[TEXT_MAX];
 
 /* History tracking */
 #define HISTORY_MAX 10
@@ -46,31 +47,55 @@ static char current_dir[PATH_MAX] = "/root";
 /* Turn `arg` into an absolute path in `out_path` (PATH_MAX bytes).
  * Returns 0 on success; prints an error and returns -1 if it does not fit. */
 static int resolve_path(const char *arg, char *out_path) {
-  if (!arg || *arg == '\0') {
-    strcpy(out_path, current_dir);
-    return 0;
-  }
-
-  const char *prefix = "";
-  const char *sep = "";
-  if (arg[0] != '/') {
-    prefix = current_dir;
-    if (strcmp(current_dir, "/") != 0) sep = "/";
-  }
-  if (strlen(prefix) + strlen(sep) + strlen(arg) >= PATH_MAX) {
-    terminal_printf("\nError: path too long (max %d chars).\n", PATH_MAX - 1);
-    return -1;
-  }
-  strcpy(out_path, prefix);
-  strcat(out_path, sep);
-  strcat(out_path, arg);
-  return 0;
+  if (fs_resolve(current_dir, arg, out_path) == 0) return 0;
+  terminal_printf("\nError: path too long (max %d chars).\n", PATH_MAX - 1);
+  return -1;
 }
 
 static const char *skip_spaces(const char *s) {
   while (*s == ' ' || *s == '\t')
     s++;
   return s;
+}
+
+/* Split "first rest of the line" into two strings of INPUT_MAX bytes.
+ * Returns 0 on success, -1 if there are not two parts. */
+static int split_two(const char *arg, char *first, char *second) {
+  const char *space = strchr(arg, ' ');
+  if (!space) return -1;
+  size_t len = (size_t)(space - arg);
+  memcpy(first, arg, len);
+  first[len] = '\0';
+  strcpy(second, skip_spaces(space));
+  return *second ? 0 : -1;
+}
+
+/* Load a whole text file; release it with kfree(). Prints an error and
+ * returns NULL if that is not possible. */
+static char *load_text(const char *path, int *size) {
+  int n = fs_size(path);
+  if (n < 0) {
+    terminal_printf("Error: file '%s' not found.\n", path);
+    return NULL;
+  }
+  char *text = fs_load(path, size);
+  if (!text) terminal_printf("Error: could not read '%s' (%d bytes).\n", path, n);
+  return text;
+}
+
+/* Copy a file to a name that is not in use yet. Returns 0 on success; prints
+ * an error, leaves no half-written copy and returns -1 otherwise. */
+static int copy_file(const char *src, const char *dst) {
+  int size;
+  char *data = load_text(src, &size);
+  if (!data) return -1;
+  int result = fs_create(dst);
+  if (result == 0 && fs_write(dst, data, size) < 0) {
+    fs_delete(dst);
+    result = -1;
+  }
+  kfree(data);
+  return result;
 }
 
 static char *mini_strstr(const char *haystack, const char *needle) {
@@ -241,7 +266,7 @@ static const char *const command_list[][2] = {
     {"flip            - flip a coin", "dice            - roll a dice"},
     {"wrt [text]      - print text", "history         - last 10 commands"},
     {"date            - date and time", "alive           - time since boot"},
-    {"memo            - heap usage", "whoiam          - current user"},
+    {"memo            - memory usage", "whoiam          - current user"},
     {"splash          - welcome banner", "rst             - restart"},
     {"bye             - power off", ""},
 };
@@ -292,7 +317,7 @@ static void cmd_new(const char *arg) {
     terminal_writestring("\nError: Filename must have an extension (e.g., filename.txt)\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
   if (fs_create(path) == 0) {
     terminal_printf("\nCreated: %s\n", path);
@@ -305,7 +330,7 @@ static void cmd_edit(const char *filename)
         terminal_writestring("Usage: edit [filename]\n");
         return;
     }
-    char path[64];
+    char path[PATH_MAX];
     if (resolve_path(filename, path) < 0) return;
     editor_open(path);
 }
@@ -315,7 +340,7 @@ static void cmd_write(const char *arg) {
     terminal_writestring("Usage: write [filename]\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
   terminal_writestring("\nEnter text: ");
   keyboard_readline(text_buf, sizeof(text_buf));
@@ -330,17 +355,14 @@ static void cmd_see(const char *arg) {
     terminal_writestring("Usage: see [filename]\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  char read_buf[FS_MAX_FILESIZE + 1];
-  int n = fs_read(path, read_buf, sizeof(read_buf));
-  if (n < 0) {
-    terminal_printf("Error: file '%s' not found.\n", path);
-  } else {
-    terminal_putchar('\n');
-    terminal_writestring(read_buf);
-    terminal_putchar('\n');
-  }
+  char *text = load_text(path, NULL);
+  if (!text) return;
+  terminal_putchar('\n');
+  terminal_writestring(text);
+  terminal_putchar('\n');
+  kfree(text);
 }
 
 static void cmd_laf(void) {
@@ -553,25 +575,24 @@ static void cmd_notes(const char *arg) {
     keyboard_readline(title, sizeof(title));
 
     terminal_writestring("Body: ");
-    char body[FS_MAX_FILESIZE];
-    keyboard_readline(body, sizeof(body));
+    keyboard_readline(text_buf, sizeof(text_buf));
 
-    char raw_filename[64];
+    char raw_filename[PATH_MAX];
     strcpy(raw_filename, "note_");
     strncpy(raw_filename + 5, title, NOTE_TITLE_MAX);
     raw_filename[5 + NOTE_TITLE_MAX] = '\0';
     
-    char path[64];
+    char path[PATH_MAX];
     if (resolve_path(raw_filename, path) < 0) return;
 
-    fs_create(path);
-    if (fs_write(path, body, strlen(body)) >= 0)
+    if (fs_size(path) < 0 && fs_create(path) < 0) return;
+    if (fs_write(path, text_buf, strlen(text_buf)) >= 0)
       terminal_writestring("Saved.\n");
   } else if (strcmp(arg, "list") == 0) {
     terminal_writestring("Notes:\n");
     fs_list_notes(current_dir);
   } else if (strncmp(arg, "view ", 5) == 0) {
-    char raw_filename[64];
+    char raw_filename[PATH_MAX];
     strcpy(raw_filename, "note_");
 
     const char *title = arg + 5;
@@ -586,15 +607,17 @@ static void cmd_notes(const char *arg) {
     strncpy(raw_filename + 5, title, tlen);
     raw_filename[5 + tlen] = '\0';
 
-    char path[64];
+    char path[PATH_MAX];
     if (resolve_path(raw_filename, path) < 0) return;
 
-    char read_buf[FS_MAX_FILESIZE + 1];
-    if (fs_read(path, read_buf, sizeof(read_buf)) >= 0) {
-      terminal_printf("--- %s ---\n%s\n", title, read_buf);
-    } else {
+    if (fs_size(path) < 0) {
       terminal_writestring("Note not found.\n");
+      return;
     }
+    char *text = load_text(path, NULL);
+    if (!text) return;
+    terminal_printf("--- %s ---\n%s\n", raw_filename + 5, text);
+    kfree(text);
   } else {
     terminal_writestring("Usage: notes [new | list | view <title>]\n");
   }
@@ -605,7 +628,7 @@ static void cmd_del(const char *arg) {
     terminal_writestring("Usage: del [filename]\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
   if (fs_is_dir(path)) {
     terminal_printf("Error: '%s' is a directory. Use deld.\n", path);
@@ -659,17 +682,15 @@ static void cmd_fm(void) {
         continue;
       }
       terminal_writestring("  Enter text: ");
-      char text[FS_MAX_FILESIZE];
-      keyboard_readline(text, sizeof(text));
-      fs_write(path, text, strlen(text));
+      keyboard_readline(text_buf, sizeof(text_buf));
+      if (fs_write(path, text_buf, strlen(text_buf)) < 0) fm_pause();
     } else if (c == 'r' || c == 'R') {
       terminal_putchar('R');
-      char read_buf[FS_MAX_FILESIZE + 1];
       if (fm_ask_path(path) == 0) {
-        if (fs_read(path, read_buf, sizeof(read_buf)) >= 0)
-          terminal_printf("\n  --- %s ---\n  %s\n  ------------", path, read_buf);
-        else
-          terminal_printf("  Error: file '%s' not found.", path);
+        char *text = load_text(path, NULL);
+        if (text)
+          terminal_printf("\n  --- %s ---\n  %s\n  ------------", path, text);
+        kfree(text);
       }
       fm_pause();
     } else if (c == 'd' || c == 'D') {
@@ -684,142 +705,49 @@ static void cmd_fm(void) {
 
 static void cmd_cpy(const char *arg) {
   char src[INPUT_MAX], dst[INPUT_MAX];
-  if (!arg) {
+  char path_src[PATH_MAX], path_dst[PATH_MAX];
+  if (split_two(arg, src, dst) < 0) {
     terminal_writestring("Usage: cpy [src] [dst]\n");
     return;
   }
-  arg = skip_spaces(arg);
-  const char *space = strchr(arg, ' ');
-  if (!space) {
-    terminal_writestring("Usage: cpy [src] [dst]\n");
-    return;
-  }
-  size_t len1 = space - arg;
-  if (len1 >= sizeof(src)) len1 = sizeof(src) - 1;
-  strncpy(src, arg, len1);
-  src[len1] = '\0';
-  
-  const char *arg2 = skip_spaces(space);
-  strncpy(dst, arg2, sizeof(dst) - 1);
-  dst[sizeof(dst) - 1] = '\0';
-  
-  if (src[0] == '\0' || dst[0] == '\0') {
-    terminal_writestring("Usage: cpy [src] [dst]\n");
-    return;
-  }
-  char buf[FS_MAX_FILESIZE + 1];
-  
-  char path_src[64], path_dst[64];
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dst) < 0) return;
-
-  int n = fs_read(path_src, buf, sizeof(buf));
-  if (n < 0) {
-    terminal_printf("Error: source file '%s' not found.\n", path_src);
-    return;
-  }
-  if (fs_create(path_dst) < 0) return;
-  fs_write(path_dst, buf, n);
+  if (copy_file(path_src, path_dst) < 0) return;
   terminal_printf("Copied: %s -> %s\n", path_src, path_dst);
 }
 
 static void cmd_mov(const char *arg) {
   char src[INPUT_MAX], dst[INPUT_MAX];
-  if (!arg) {
+  char path_src[PATH_MAX], path_dir[PATH_MAX], path_dst[PATH_MAX];
+  if (split_two(arg, src, dst) < 0) {
     terminal_writestring("Usage: mov [src] [dst_dir]\n");
     return;
   }
-  arg = skip_spaces(arg);
-  const char *space = strchr(arg, ' ');
-  if (!space) {
-    terminal_writestring("Usage: mov [src] [dst_dir]\n");
-    return;
-  }
-  size_t len1 = space - arg;
-  if (len1 >= sizeof(src)) len1 = sizeof(src) - 1;
-  strncpy(src, arg, len1);
-  src[len1] = '\0';
-  
-  const char *arg2 = skip_spaces(space);
-  strncpy(dst, arg2, sizeof(dst) - 1);
-  dst[sizeof(dst) - 1] = '\0';
-  
-  if (src[0] == '\0' || dst[0] == '\0') {
-    terminal_writestring("Usage: mov [src] [dst_dir]\n");
-    return;
-  }
-  char buf[FS_MAX_FILESIZE + 1];
-  char path_src[64], path_dst[64];
   if (resolve_path(src, path_src) < 0) return;
-  if (resolve_path(dst, path_dst) < 0) return;
-
-  if (fs_is_dir(path_dst)) {
-    const char *basename = strrchr(path_src, '/');
-    if (basename) {
-      basename++;
-    } else {
-      basename = path_src;
-    }
-    const char *sep = strcmp(path_dst, "/") != 0 ? "/" : "";
-    if (strlen(path_dst) + strlen(sep) + strlen(basename) >= sizeof(path_dst)) {
-      terminal_printf("Error: path too long (max %d chars).\n", PATH_MAX - 1);
-      return;
-    }
-    strcat(path_dst, sep);
-    strcat(path_dst, basename);
-  } else {
-    terminal_printf("Error: Destination directory '%s' does not exist.\n", path_dst);
+  if (resolve_path(dst, path_dir) < 0) return;
+  if (!fs_is_dir(path_dir)) {
+    terminal_printf("Error: Destination directory '%s' does not exist.\n", path_dir);
     return;
   }
-
-  int n = fs_read(path_src, buf, sizeof(buf));
-  if (n < 0) {
-    terminal_printf("Error: source file '%s' not found.\n", path_src);
+  if (fs_resolve(path_dir, strrchr(path_src, '/') + 1, path_dst) < 0) {
+    terminal_printf("Error: path too long (max %d chars).\n", PATH_MAX - 1);
     return;
   }
-  if (fs_create(path_dst) < 0) return;
-  fs_write(path_dst, buf, n);
+  if (copy_file(path_src, path_dst) < 0) return;
   fs_delete(path_src);
   terminal_printf("Moved: %s -> %s\n", path_src, path_dst);
 }
 
 static void cmd_rename(const char *arg) {
   char src[INPUT_MAX], dst[INPUT_MAX];
-  if (!arg) {
+  char path_src[PATH_MAX], path_dst[PATH_MAX];
+  if (split_two(arg, src, dst) < 0) {
     terminal_writestring("Usage: rename [src] [new_name]\n");
     return;
   }
-  arg = skip_spaces(arg);
-  const char *space = strchr(arg, ' ');
-  if (!space) {
-    terminal_writestring("Usage: rename [src] [new_name]\n");
-    return;
-  }
-  size_t len1 = space - arg;
-  if (len1 >= sizeof(src)) len1 = sizeof(src) - 1;
-  strncpy(src, arg, len1);
-  src[len1] = '\0';
-  
-  const char *arg2 = skip_spaces(space);
-  strncpy(dst, arg2, sizeof(dst) - 1);
-  dst[sizeof(dst) - 1] = '\0';
-  
-  if (src[0] == '\0' || dst[0] == '\0') {
-    terminal_writestring("Usage: rename [src] [new_name]\n");
-    return;
-  }
-  char buf[FS_MAX_FILESIZE + 1];
-  char path_src[64], path_dst[64];
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dst) < 0) return;
-
-  int n = fs_read(path_src, buf, sizeof(buf));
-  if (n < 0) {
-    terminal_printf("Error: source file '%s' not found.\n", path_src);
-    return;
-  }
-  if (fs_create(path_dst) < 0) return;
-  fs_write(path_dst, buf, n);
+  if (copy_file(path_src, path_dst) < 0) return;
   fs_delete(path_src);
   terminal_printf("Renamed: %s -> %s\n", path_src, path_dst);
 }
@@ -829,10 +757,9 @@ static void cmd_look(const char *arg) {
     terminal_writestring("Usage: look [name]\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  char buf[FS_MAX_FILESIZE + 1];
-  if (fs_read(path, buf, sizeof(buf)) >= 0) {
+  if (fs_size(path) >= 0) {
     terminal_printf("Found: %s\n", path);
   } else {
     terminal_printf("Not found: %s\n", path);
@@ -844,31 +771,8 @@ static void cmd_wdir(void) {
 }
 
 static void cmd_goto(const char *arg) {
-  char new_dir[64];
-  if (!arg || *arg == '\0') {
-    strcpy(new_dir, "/root");
-  } else if (strcmp(arg, "..") == 0) {
-    strcpy(new_dir, current_dir);
-    if (strcmp(new_dir, "/") != 0 && strcmp(new_dir, "/root") != 0) {
-      char *last_slash = strrchr(new_dir, '/');
-      if (last_slash && last_slash != new_dir) {
-        *last_slash = '\0';
-      } else {
-        strcpy(new_dir, "/");
-      }
-    }
-  } else if (arg[0] == '/') {
-    strncpy(new_dir, arg, sizeof(new_dir) - 1);
-    new_dir[sizeof(new_dir) - 1] = '\0';
-  } else {
-    strcpy(new_dir, current_dir);
-    int len = strlen(new_dir);
-    if (new_dir[len - 1] != '/') {
-      strncat(new_dir, "/", sizeof(new_dir) - len - 1);
-    }
-    strncat(new_dir, arg, sizeof(new_dir) - strlen(new_dir) - 1);
-  }
-
+  char new_dir[PATH_MAX];
+  if (resolve_path(*arg ? arg : "/root", new_dir) < 0) return;
   if (!fs_is_dir(new_dir)) {
     terminal_printf("Error: Directory '%s' does not exist.\n", new_dir);
     return;
@@ -882,7 +786,7 @@ static void cmd_mkd(const char *arg) {
     terminal_writestring("Usage: mkd [dir]\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
   if (fs_create_dir(path) == 0) {
     terminal_printf("Directory created: %s\n", path);
@@ -891,22 +795,32 @@ static void cmd_mkd(const char *arg) {
   }
 }
 
+/* File names on the disk ignore upper and lower case */
+static int same_path(const char *a, const char *b) {
+  for (;; a++, b++) {
+    char x = (*a >= 'A' && *a <= 'Z') ? *a + 32 : *a;
+    char y = (*b >= 'A' && *b <= 'Z') ? *b + 32 : *b;
+    if (x != y) return 0;
+    if (x == '\0') return 1;
+  }
+}
+
 static void cmd_deld(const char *arg) {
   if (!arg || *arg == '\0') {
     terminal_writestring("Usage: deld [dir]\n");
     return;
   }
-  char path[64];
+  char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
   if (!fs_is_dir(path)) {
     terminal_printf("Error: directory '%s' not found.\n", path);
     return;
   }
-  if (strcmp(path, "/") == 0 || strcmp(path, "/root") == 0) {
+  if (same_path(path, "/") || same_path(path, "/root")) {
     terminal_printf("Error: '%s' is a system directory.\n", path);
     return;
   }
-  if (strcmp(path, current_dir) == 0) {
+  if (same_path(path, current_dir)) {
     terminal_writestring("Error: cannot delete the current directory.\n");
     return;
   }
@@ -940,45 +854,18 @@ static void cmd_bye(void) {
 }
 
 static void cmd_disk(void) {
-  terminal_writestring("Filesystem: MiniFS v1\n");
-  terminal_printf("Total slots : %d files\n", FS_MAX_FILES);
-  terminal_printf("Used slots  : %d files\n", fs_get_total_files());
-  terminal_printf("Free slots  : %d files\n", FS_MAX_FILES - fs_get_total_files());
+  fs_print_usage();
 }
 
 static void cmd_hunt(const char *arg) {
-  char file[INPUT_MAX], word[INPUT_MAX];
-  if (!arg) {
+  char file[INPUT_MAX], word[INPUT_MAX], path[PATH_MAX];
+  if (split_two(arg, file, word) < 0) {
     terminal_writestring("Usage: hunt [file] [word]\n");
     return;
   }
-  arg = skip_spaces(arg);
-  const char *space = strchr(arg, ' ');
-  if (!space) {
-    terminal_writestring("Usage: hunt [file] [word]\n");
-    return;
-  }
-  size_t len1 = space - arg;
-  if (len1 >= sizeof(file)) len1 = sizeof(file) - 1;
-  strncpy(file, arg, len1);
-  file[len1] = '\0';
-  
-  const char *arg2 = skip_spaces(space);
-  strncpy(word, arg2, sizeof(word) - 1);
-  word[sizeof(word) - 1] = '\0';
-  
-  if (file[0] == '\0' || word[0] == '\0') {
-    terminal_writestring("Usage: hunt [file] [word]\n");
-    return;
-  }
-  char buf[FS_MAX_FILESIZE + 1];
-  char path[PATH_MAX];
   if (resolve_path(file, path) < 0) return;
-  int n = fs_read(path, buf, sizeof(buf));
-  if (n < 0) {
-    terminal_printf("Error: file '%s' not found.\n", path);
-    return;
-  }
+  char *buf = load_text(path, NULL);
+  if (!buf) return;
   int line = 1;
   char *p = buf;
   char *start = buf;
@@ -997,6 +884,7 @@ static void cmd_hunt(const char *arg) {
   if (mini_strstr(start, word)) {
     terminal_printf("Line %d: \"%s\"\n", line, start);
   }
+  kfree(buf);
 }
 
 static void cmd_cnt(const char *arg) {
@@ -1004,14 +892,11 @@ static void cmd_cnt(const char *arg) {
     terminal_writestring("Usage: cnt [file]\n");
     return;
   }
-  char buf[FS_MAX_FILESIZE + 1];
   char path[PATH_MAX];
   if (resolve_path(arg, path) < 0) return;
-  int bytes = fs_read(path, buf, sizeof(buf));
-  if (bytes < 0) {
-    terminal_printf("Error: file '%s' not found.\n", path);
-    return;
-  }
+  int bytes;
+  char *buf = load_text(path, &bytes);
+  if (!buf) return;
   int lines = 0, words = 0;
   int in_word = 0;
   for (int i = 0; i < bytes; i++) {
@@ -1025,39 +910,22 @@ static void cmd_cnt(const char *arg) {
   }
   if (bytes > 0 && buf[bytes-1] != '\n') lines++;
   terminal_printf("Lines : %d\nWords : %d\nBytes : %d\n", lines, words, bytes);
+  kfree(buf);
 }
 
 static void cmd_top(const char *arg) {
-  char file[INPUT_MAX];
+  char file[INPUT_MAX], number[INPUT_MAX], path[PATH_MAX];
   int count = 10;
-  if (!arg) {
+  if (*arg == '\0') {
     terminal_writestring("Usage: top [file] [n]\n");
     return;
   }
-  arg = skip_spaces(arg);
-  const char *space = strchr(arg, ' ');
-  if (space) {
-    size_t len1 = space - arg;
-    if (len1 >= sizeof(file)) len1 = sizeof(file) - 1;
-    strncpy(file, arg, len1);
-    file[len1] = '\0';
-    count = atoi(skip_spaces(space));
-  } else {
-    strncpy(file, arg, sizeof(file) - 1);
-    file[sizeof(file) - 1] = '\0';
-  }
-  
-  if (file[0] == '\0') {
-    terminal_writestring("Usage: top [file] [n]\n");
-    return;
-  }
-  char path[64];
+  if (split_two(arg, file, number) == 0) count = atoi(number);
+  else strcpy(file, arg);
+
   if (resolve_path(file, path) < 0) return;
-  char buf[FS_MAX_FILESIZE + 1];
-  if (fs_read(path, buf, sizeof(buf)) < 0) {
-    terminal_printf("Error: file '%s' not found.\n", path);
-    return;
-  }
+  char *buf = load_text(path, NULL);
+  if (!buf) return;
   int line = 1;
   char *p = buf;
   char *start = buf;
@@ -1074,40 +942,22 @@ static void cmd_top(const char *arg) {
   if (*start && line <= count) {
     terminal_printf("Line %d: %s\n", line, start);
   }
+  kfree(buf);
 }
 
 static void cmd_btm(const char *arg) {
-  char file[INPUT_MAX];
+  char file[INPUT_MAX], number[INPUT_MAX], path[PATH_MAX];
   int count = 10;
-  if (!arg) {
+  if (*arg == '\0') {
     terminal_writestring("Usage: btm [file] [n]\n");
     return;
   }
-  arg = skip_spaces(arg);
-  const char *space = strchr(arg, ' ');
-  if (space) {
-    size_t len1 = space - arg;
-    if (len1 >= sizeof(file)) len1 = sizeof(file) - 1;
-    strncpy(file, arg, len1);
-    file[len1] = '\0';
-    count = atoi(skip_spaces(space));
-  } else {
-    strncpy(file, arg, sizeof(file) - 1);
-    file[sizeof(file) - 1] = '\0';
-  }
-  
-  if (file[0] == '\0') {
-    terminal_writestring("Usage: btm [file] [n]\n");
-    return;
-  }
-  char path[64];
+  if (split_two(arg, file, number) == 0) count = atoi(number);
+  else strcpy(file, arg);
+
   if (resolve_path(file, path) < 0) return;
-  char buf[FS_MAX_FILESIZE + 1];
-  if (fs_read(path, buf, sizeof(buf)) < 0) {
-    terminal_printf("Error: file '%s' not found.\n", path);
-    return;
-  }
-  
+  char *buf = load_text(path, NULL);
+  if (!buf) return;
   int total_lines = 0;
   char *p = buf;
   while (*p) {
@@ -1143,6 +993,7 @@ static void cmd_btm(const char *arg) {
   if (*line_start && current_line >= start_line) {
     terminal_printf("Line %d: %s\n", current_line, line_start);
   }
+  kfree(buf);
 }
 
 static void cmd_flip(void) {
@@ -1212,7 +1063,7 @@ static void cmd_ref(const char *arg) {
   } else if (strcmp(arg, "bye") == 0) {
     terminal_writestring("  bye -- Power off\n  Example: bye\n");
   } else if (strcmp(arg, "memo") == 0) {
-    terminal_writestring("  memo -- Heap memory stats\n  Example: memo\n");
+    terminal_writestring("  memo -- Memory stats\n  Example: memo\n");
   } else if (strcmp(arg, "disk") == 0) {
     terminal_writestring("  disk -- Filesystem stats\n  Example: disk\n");
   } else if (strcmp(arg, "hunt") == 0) {
@@ -1254,8 +1105,6 @@ static void cmd_sysinfo(void) {
   uint32_t m = (secs % 3600) / 60;
   uint32_t s = secs % 60;
 
-  extern void memory_print_stats(void);
-
   terminal_setcolor(COLOR_LIGHT_CYAN, COLOR_BLACK);
   terminal_writestring("\n  ================================\n");
   terminal_writestring("  MiniOS v1.0 - by Ahmed Ali\n");
@@ -1263,6 +1112,8 @@ static void cmd_sysinfo(void) {
   terminal_setcolor(shell_text_color, COLOR_BLACK);
 
   terminal_printf("  Files stored: %d\n", fs_get_total_files());
+  terminal_printf("  RAM free    : %u of %u KB\n", (unsigned)pmm_free_kb(),
+                  (unsigned)pmm_ram_kb());
   terminal_printf("  Uptime      : %02d:%02d:%02d\n", h, m, s);
   terminal_printf("  Commands run: %d\n", total_commands_run);
 
@@ -1281,6 +1132,8 @@ void shell_run(void) {
   while (1) {
     print_prompt();
     shell_readline(input_buf, INPUT_MAX);
+    for (int n = strlen(input_buf); n > 0 && input_buf[n - 1] == ' '; n--)
+      input_buf[n - 1] = '\0';
 
     const char *line = skip_spaces(input_buf);
     if (*line == '\0')

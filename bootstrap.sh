@@ -6,7 +6,7 @@
 #           on Ubuntu/Debian or macOS. Run this once before `make run`.
 #
 # On Ubuntu/Debian it installs, with apt:
-#   gcc, make, nasm, QEMU, GRUB tools, xorriso, mtools and python3
+#   gcc, make, nasm, QEMU, GRUB tools, xorriso, mtools, dosfstools, python3
 #
 # On macOS it installs:
 #   - Homebrew (if not present)
@@ -14,6 +14,7 @@
 #   - QEMU          — x86 emulator to run the OS
 #   - i686-elf-gcc  — cross-compiler via the OSDev Homebrew tap
 #   - xorriso       — ISO creation library (needed by grub-mkrescue)
+#   - mtools, dosfstools — create the virtual hard disk
 #   - GRUB tools    — grub-mkrescue for building the bootable ISO
 #
 # Usage:
@@ -46,9 +47,9 @@ echo ""
 # --------------------------------------------------------------------------
 if [ "$(uname -s)" = "Linux" ]; then
     command -v apt-get &>/dev/null || \
-        fail "This script supports Ubuntu and Debian. On other systems, install: gcc make nasm qemu-system-x86 grub-mkrescue xorriso mtools python3"
+        fail "This script supports Ubuntu and Debian. On other systems, install: gcc make nasm qemu-system-x86 grub-mkrescue xorriso mtools dosfstools python3"
 
-    PACKAGES=(gcc make nasm qemu-system-x86 grub-common grub-pc-bin xorriso mtools python3)
+    PACKAGES=(gcc make nasm qemu-system-x86 grub-common grub-pc-bin xorriso mtools dosfstools python3)
     # The system gcc can only build 32-bit x86 code on an x86-64 machine
     [ "$(uname -m)" = "x86_64" ] || PACKAGES+=(gcc-i686-linux-gnu)
 
@@ -104,6 +105,14 @@ if ! command -v xorriso &>/dev/null; then
     ok "xorriso installed"
 else
     ok "xorriso already installed"
+fi
+
+if ! command -v mcopy &>/dev/null || ! command -v mkfs.fat &>/dev/null; then
+    info "Installing mtools and dosfstools..."
+    brew install mtools dosfstools
+    ok "mtools and dosfstools installed"
+else
+    ok "mtools and dosfstools already installed"
 fi
 
 # --------------------------------------------------------------------------

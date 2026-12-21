@@ -1,351 +1,302 @@
 /* ============================================================================
- * kernel/filesystem.c — In-Memory Flat Filesystem
+ * kernel/filesystem.c — Filesystem Front End
  *
- * Purpose : Implements a flat file table stored entirely in RAM. Supports
- *           up to FS_MAX_FILES files, each holding up to FS_MAX_FILESIZE
- *           bytes. All data is lost on reboot — this is intentional for v1.0.
- *
- * Design  : Simple array of file_entry structs. Each entry stores:
- *             - filename (null-terminated, max FS_MAX_FILENAME chars)
- *             - data     (raw bytes, max FS_MAX_FILESIZE)
- *             - size     (actual bytes used)
- *             - used     (1 = slot occupied, 0 = free)
+ * Purpose : The fs_* functions everything else uses. Checks arguments,
+ *           reports errors and formats listings; the backend chosen at boot
+ *           (fat.c or ramfs.c) does the actual storage.
  * ============================================================================ */
 
 #include "../include/filesystem.h"
+#include "../include/ata.h"
 #include "../include/memory.h"
 #include "../include/screen.h"
 
-/* --------------------------------------------------------------------------
- * File entry structure
- * -------------------------------------------------------------------------- */
-typedef struct {
-    char  name[FS_MAX_FILENAME];
-    char  data[FS_MAX_FILESIZE];
-    int   size;
-    int   used;
-    int   is_dir;
-} file_entry_t;
+static const fs_backend_t *backend = &ramfs_backend;
 
 /* --------------------------------------------------------------------------
- * Filesystem table
+ * Paths
  * -------------------------------------------------------------------------- */
-static file_entry_t fs_table[FS_MAX_FILES];
+int fs_resolve(const char *cwd, const char *arg, char *out) {
+    size_t len = 0;                 /* `out` holds "" or "/a/b" while building */
+    const char *parts[2] = {arg[0] == '/' ? "" : cwd, arg};
 
-/* --------------------------------------------------------------------------
- * Internal helpers
- * -------------------------------------------------------------------------- */
-static int fs_find(const char *name) {
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (fs_table[i].used && strcmp(fs_table[i].name, name) == 0) {
-            return i;
+    for (int i = 0; i < 2; i++) {
+        const char *p = parts[i];
+        while (*p) {
+            while (*p == '/') p++;
+            size_t n = 0;
+            while (p[n] && p[n] != '/') n++;
+            if (n == 2 && p[0] == '.' && p[1] == '.') {
+                while (len > 0 && out[--len] != '/') { }
+            } else if (n > 0 && !(n == 1 && p[0] == '.')) {
+                if (len + 1 + n >= FS_MAX_FILENAME) return -1;
+                out[len++] = '/';
+                memcpy(out + len, p, n);
+                len += n;
+            }
+            p += n;
         }
     }
-    return -1;
+    if (len == 0) out[len++] = '/';
+    out[len] = '\0';
+    return 0;
 }
 
-static int fs_free_slot(void) {
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (!fs_table[i].used) return i;
-    }
-    return -1;
-}
-
-/* A new entry needs a non-empty name inside a directory that exists. */
-static int fs_parent_exists(const char *path) {
-    char parent[FS_MAX_FILENAME];
-    const char *slash = strrchr(path, '/');
-    if (!slash || slash[1] == '\0') return 0;
-    size_t len = (size_t)(slash - path);
-    if (len == 0) return 1;                 /* directly under "/" */
-    if (len >= sizeof(parent)) return 0;
-    strncpy(parent, path, len);
+const char *fs_split(const char *path, char *parent) {
+    const char *name = strrchr(path, '/') + 1;
+    size_t len = (size_t)(name - path) - 1;
+    if (len == 0) len = 1;          /* directly under "/" */
+    memcpy(parent, path, len);
     parent[len] = '\0';
-    return fs_is_dir(parent);
+    return name;
 }
 
-static int fs_dir_is_empty(const char *dir) {
-    size_t len = strlen(dir);
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (fs_table[i].used && strncmp(fs_table[i].name, dir, len) == 0 &&
-            fs_table[i].name[len] == '/') {
-            return 0;
-        }
+/* --------------------------------------------------------------------------
+ * Helpers
+ * -------------------------------------------------------------------------- */
+static int stat(const char *path, fs_info_t *info) {
+    if (strcmp(path, "/") == 0) {
+        memset(info, 0, sizeof(*info));
+        info->is_dir = 1;
+        return FS_OK;
     }
-    return 1;
+    return backend->stat(path, info);
+}
+
+static void print_error(int code, const char *path) {
+    const char *why = "disk error";
+    if (code == FS_NOT_FOUND) why = "not found";
+    if (code == FS_NO_SPACE)  why = "no space left";
+    if (code == FS_BAD_NAME)  why = "name has a character the disk does not allow";
+    terminal_printf("Error: '%s': %s.\n", path, why);
+}
+
+/* The entries of a directory, sorted by name */
+typedef struct {
+    fs_info_t *items;
+    int count;
+    int capacity;
+    int out_of_memory;
+} listing_t;
+
+static void collect(const fs_info_t *info, void *ctx) {
+    listing_t *l = ctx;
+    if (l->count == l->capacity) {
+        int capacity = l->capacity ? l->capacity * 2 : 16;
+        fs_info_t *bigger = kmalloc((size_t)capacity * sizeof(fs_info_t));
+        if (!bigger) {
+            l->out_of_memory = 1;
+            return;
+        }
+        if (l->count) memcpy(bigger, l->items, (size_t)l->count * sizeof(fs_info_t));
+        kfree(l->items);
+        l->items    = bigger;
+        l->capacity = capacity;
+    }
+    /* Insertion sort */
+    int i = l->count++;
+    while (i > 0 && strcmp(l->items[i - 1].name, info->name) > 0) {
+        l->items[i] = l->items[i - 1];
+        i--;
+    }
+    l->items[i] = *info;
+}
+
+static listing_t read_dir(const char *dir) {
+    listing_t l = {0, 0, 0, 0};
+    int result = backend->list(dir, collect, &l);
+    if (result < 0) print_error(result, dir);
+    if (l.out_of_memory) terminal_writestring("Error: list is incomplete, out of memory.\n");
+    return l;
 }
 
 /* --------------------------------------------------------------------------
  * Public API
  * -------------------------------------------------------------------------- */
-
-void fs_init(void) {
-    memset(fs_table, 0, sizeof(fs_table));
-    fs_create_dir("/root");
+const char *fs_init(void) {
+    const char *description;
+    if (ata_init() < 0) {
+        description = "Filesystem in RAM (no disk attached)";
+    } else if (fat_mount() < 0) {
+        description = "Filesystem in RAM (disk is not FAT16)";
+    } else {
+        backend     = &fat_backend;
+        description = "Filesystem on disk (FAT16)";
+    }
+    if (!fs_is_dir("/root")) fs_create_dir("/root");
+    return description;
 }
 
-int fs_create(const char *name) {
-    if (!name || strlen(name) == 0) {
-        terminal_writestring("Error: file name cannot be empty.\n");
-        return -1;
-    }
-    if (strlen(name) >= FS_MAX_FILENAME) {
-        terminal_writestring("Error: file name too long (max 63 chars).\n");
-        return -1;
-    }
-    if (fs_find(name) >= 0) {
-        terminal_printf("Error: file '%s' already exists.\n", name);
-        return -1;
-    }
-    if (!fs_parent_exists(name)) {
-        terminal_printf("Error: no such directory for '%s'.\n", name);
-        return -1;
-    }
-    int slot = fs_free_slot();
-    if (slot < 0) {
-        terminal_writestring("Error: filesystem full (max 32 files).\n");
-        return -1;
-    }
+static int create(const char *name, int is_dir) {
+    fs_info_t info;
+    char parent[FS_MAX_FILENAME];
 
-    strncpy(fs_table[slot].name, name, FS_MAX_FILENAME - 1);
-    fs_table[slot].name[FS_MAX_FILENAME - 1] = '\0';
-    fs_table[slot].size = 0;
-    fs_table[slot].used = 1;
-    fs_table[slot].is_dir = 0;
+    int result = stat(name, &info);
+    if (result == FS_OK) {
+        terminal_printf("Error: '%s' already exists.\n", name);
+        return -1;
+    }
+    if (result == FS_NOT_FOUND) {
+        fs_split(name, parent);
+        if (!fs_is_dir(parent)) {
+            terminal_printf("Error: no such directory for '%s'.\n", name);
+            return -1;
+        }
+        result = backend->create(name, is_dir);
+    }
+    if (result < 0) {
+        print_error(result, name);
+        return -1;
+    }
     return 0;
 }
 
-int fs_create_dir(const char *name) {
-    if (!name || strlen(name) == 0) return -1;
-    if (strlen(name) >= FS_MAX_FILENAME) return -1;
-    if (fs_find(name) >= 0) return -1;
-    if (!fs_parent_exists(name)) return -1;
-    int slot = fs_free_slot();
-    if (slot < 0) return -1;
-
-    strncpy(fs_table[slot].name, name, FS_MAX_FILENAME - 1);
-    fs_table[slot].name[FS_MAX_FILENAME - 1] = '\0';
-    fs_table[slot].size = 0;
-    fs_table[slot].used = 1;
-    fs_table[slot].is_dir = 1;
-    return 0;
-}
+int fs_create(const char *name)     { return create(name, 0); }
+int fs_create_dir(const char *name) { return create(name, 1); }
 
 int fs_is_dir(const char *name) {
-    if (!name) return 0;
-    if (strcmp(name, "/") == 0) return 1;
-    int idx = fs_find(name);
-    if (idx >= 0 && fs_table[idx].is_dir) return 1;
-    return 0;
+    fs_info_t info;
+    return stat(name, &info) == FS_OK && info.is_dir;
+}
+
+int fs_size(const char *name) {
+    fs_info_t info;
+    if (stat(name, &info) != FS_OK || info.is_dir) return -1;
+    return info.size;
 }
 
 int fs_write(const char *name, const char *data, size_t len) {
-    int idx = fs_find(name);
-    if (idx < 0) {
-        terminal_printf("Error: file '%s' not found.\n", name);
-        return -1;
-    }
-    if (fs_table[idx].is_dir) {
+    fs_info_t info;
+    int result = stat(name, &info);
+    if (result == FS_OK && info.is_dir) {
         terminal_printf("Error: '%s' is a directory.\n", name);
         return -1;
     }
-    if (len > FS_MAX_FILESIZE) {
-        len = FS_MAX_FILESIZE;   /* truncate silently */
+    if (result == FS_OK) result = backend->write(name, data, len);
+    if (result < 0) {
+        print_error(result, name);
+        return -1;
     }
-    memcpy(fs_table[idx].data, data, len);
-    fs_table[idx].size = (int)len;
     return (int)len;
 }
 
-int fs_read(const char *name, char *buf, size_t buf_size) {
-    int idx = fs_find(name);
-    if (idx < 0 || fs_table[idx].is_dir) {
-        return -1;
+int fs_read(const char *name, uint32_t offset, void *buf, size_t len) {
+    if (fs_size(name) < 0) return -1;
+    int n = backend->read(name, offset, buf, len);
+    return n < 0 ? -1 : n;
+}
+
+char *fs_load(const char *name, int *size) {
+    int n = fs_size(name);
+    if (n < 0) return 0;
+    char *buf = kmalloc((size_t)n + 1);
+    if (!buf) return 0;
+    if (fs_read(name, 0, buf, (size_t)n) != n) {
+        kfree(buf);
+        return 0;
     }
-    size_t n = (size_t)fs_table[idx].size;
-    if (n > buf_size - 1) n = buf_size - 1;
-    memcpy(buf, fs_table[idx].data, n);
     buf[n] = '\0';
-    return (int)n;
+    if (size) *size = n;
+    return buf;
 }
 
 void fs_list_dir(const char *dir) {
-    int count = 0;
-    int dir_len = strlen(dir);
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (fs_table[i].used) {
-            const char *fname = fs_table[i].name;
-            int match = 0;
-            const char *child_name = NULL;
-            if (strcmp(dir, "/") == 0) {
-                if (fname[0] == '/') {
-                    child_name = fname + 1;
-                    match = 1;
-                }
-            } else {
-                if (strncmp(fname, dir, dir_len) == 0 && fname[dir_len] == '/') {
-                    child_name = fname + dir_len + 1;
-                    match = 1;
-                }
-            }
-            if (match && child_name && strchr(child_name, '/') == NULL) {
-                if (fs_table[i].is_dir) {
-                    terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
-                    terminal_printf("  %-24s  <DIR>\n", child_name);
-                    terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-                } else {
-                    terminal_printf("  %-24s  (%d bytes)\n", child_name, fs_table[i].size);
-                }
-                count++;
-            }
+    listing_t l = read_dir(dir);
+    for (int i = 0; i < l.count; i++) {
+        if (l.items[i].is_dir) {
+            terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
+            terminal_printf("  %-24s  <DIR>\n", l.items[i].name);
+            terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
+        } else {
+            terminal_printf("  %-24s  (%d bytes)\n", l.items[i].name, l.items[i].size);
         }
     }
-    if (count == 0) {
-        terminal_writestring("  (no files)\n");
-    } else {
-        terminal_printf("  %d item(s)\n", count);
-    }
+    if (l.count == 0) terminal_writestring("  (no files)\n");
+    else terminal_printf("  %d item(s)\n", l.count);
+    kfree(l.items);
 }
 
 void fs_list_notes(const char *dir) {
     int count = 0;
-    int dir_len = strlen(dir);
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (fs_table[i].used && !fs_table[i].is_dir) {
-            const char *fname = fs_table[i].name;
-            int match = 0;
-            const char *child_name = NULL;
-            if (strcmp(dir, "/") == 0) {
-                if (fname[0] == '/') {
-                    child_name = fname + 1;
-                    match = 1;
-                }
-            } else {
-                if (strncmp(fname, dir, dir_len) == 0 && fname[dir_len] == '/') {
-                    child_name = fname + dir_len + 1;
-                    match = 1;
-                }
-            }
-            if (match && child_name && strchr(child_name, '/') == NULL) {
-                if (strncmp(child_name, "note_", 5) == 0) {
-                    terminal_printf("  %-24s  (%d bytes)\n", child_name + 5, fs_table[i].size);
-                    count++;
-                }
-            }
-        }
-    }
-    if (count == 0) {
-        terminal_writestring("  (no notes)\n");
-    } else {
-        terminal_printf("  %d note(s)\n", count);
-    }
-}
-
-int fs_delete(const char *name) {
-    int idx = fs_find(name);
-    if (idx < 0) return -1;
-    if (fs_table[idx].is_dir && !fs_dir_is_empty(name)) return -2;
-    memset(&fs_table[idx], 0, sizeof(file_entry_t));
-    return 0;
-}
-
-int fs_get_total_files(void) {
-    int count = 0;
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (fs_table[i].used) {
+    listing_t l = read_dir(dir);
+    for (int i = 0; i < l.count; i++) {
+        if (!l.items[i].is_dir && strncmp(l.items[i].name, "note_", 5) == 0) {
+            terminal_printf("  %-24s  (%d bytes)\n", l.items[i].name + 5, l.items[i].size);
             count++;
         }
     }
-    return count;
+    if (count == 0) terminal_writestring("  (no notes)\n");
+    else terminal_printf("  %d note(s)\n", count);
+    kfree(l.items);
 }
 
-static void fs_print_tree_internal(const char *dir, int depth, int *is_last_arr) {
-    int child_indices[FS_MAX_FILES];
-    int child_count = 0;
+int fs_delete(const char *name) {
+    if (strcmp(name, "/") == 0) return -1;
+    int result = backend->remove(name);
+    if (result == FS_IO_ERROR) print_error(result, name);
+    if (result == FS_NOT_EMPTY) return -2;
+    return result < 0 ? -1 : 0;
+}
 
-    for (int i = 0; i < FS_MAX_FILES; i++) {
-        if (fs_table[i].used) {
-            const char *fname = fs_table[i].name;
-            int match = 0;
-            const char *child_name = NULL;
-            if (strcmp(dir, "/") == 0) {
-                if (fname[0] == '/') {
-                    child_name = fname + 1;
-                    match = 1;
-                }
-            } else {
-                int dir_len = strlen(dir);
-                if (strncmp(fname, dir, dir_len) == 0 && fname[dir_len] == '/') {
-                    child_name = fname + dir_len + 1;
-                    match = 1;
-                }
-            }
-            if (match && child_name && strlen(child_name) > 0 && strchr(child_name, '/') == NULL) {
-                child_indices[child_count++] = i;
-            }
+static int count_below(const char *dir) {
+    listing_t l = read_dir(dir);
+    int total = l.count;
+    for (int i = 0; i < l.count; i++) {
+        char path[FS_MAX_FILENAME];
+        if (l.items[i].is_dir && fs_resolve(dir, l.items[i].name, path) == 0) {
+            total += count_below(path);
         }
     }
+    kfree(l.items);
+    return total;
+}
 
-    /* Sort children alphabetically */
-    for (int i = 0; i < child_count - 1; i++) {
-        for (int j = 0; j < child_count - i - 1; j++) {
-            const char *name1 = fs_table[child_indices[j]].name;
-            const char *name2 = fs_table[child_indices[j + 1]].name;
-            if (strcmp(name1, name2) > 0) {
-                int temp = child_indices[j];
-                child_indices[j] = child_indices[j + 1];
-                child_indices[j + 1] = temp;
-            }
-        }
-    }
+int fs_get_total_files(void) {
+    return count_below("/");
+}
 
-    /* Print each child */
-    for (int k = 0; k < child_count; k++) {
-        int idx = child_indices[k];
-        
-        /* Indentation for ancestors */
+/* `last` has one flag per level: was that ancestor the last one in its list? */
+#define MAX_DEPTH (FS_MAX_FILENAME / 2)
+
+static void print_tree_level(const char *dir, int depth, char *last) {
+    listing_t l = read_dir(dir);
+    for (int k = 0; k < l.count; k++) {
         for (int d = 0; d < depth; d++) {
-            if (is_last_arr[d]) {
-                terminal_printf("    ");
-            } else {
-                terminal_printf("%c   ", 179); /* │ */
-            }
+            if (last[d]) terminal_writestring("    ");
+            else terminal_printf("%c   ", 179);                    /* │ */
         }
+        last[depth] = (k == l.count - 1);
+        terminal_printf("%c%c%c ", last[depth] ? 192 : 195, 196, 196); /* └── or ├── */
 
-        int is_last = (k == child_count - 1);
-        if (is_last) {
-            terminal_printf("%c%c%c ", 192, 196, 196); /* └── */
-        } else {
-            terminal_printf("%c%c%c ", 195, 196, 196); /* ├── */
+        if (!l.items[k].is_dir) {
+            terminal_printf("%s\n", l.items[k].name);
+            continue;
         }
+        terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
+        terminal_printf("%s/\n", l.items[k].name);
+        terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
 
-        const char *child_relative_name = NULL;
-        if (strcmp(dir, "/") == 0) {
-            child_relative_name = fs_table[idx].name + 1;
-        } else {
-            child_relative_name = fs_table[idx].name + strlen(dir) + 1;
-        }
-
-        if (fs_table[idx].is_dir) {
-            terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
-            terminal_printf("%s/\n", child_relative_name);
-            terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-            
-            is_last_arr[depth] = is_last;
-            fs_print_tree_internal(fs_table[idx].name, depth + 1, is_last_arr);
-        } else {
-            terminal_printf("%s\n", child_relative_name);
+        char path[FS_MAX_FILENAME];
+        if (depth + 1 < MAX_DEPTH && fs_resolve(dir, l.items[k].name, path) == 0) {
+            print_tree_level(path, depth + 1, last);
         }
     }
+    kfree(l.items);
 }
 
 void fs_print_tree(const char *dir) {
+    char last[MAX_DEPTH];
     terminal_setcolor(COLOR_LIGHT_BLUE, COLOR_BLACK);
     terminal_printf("%s\n", dir);
     terminal_setcolor(COLOR_WHITE, COLOR_BLACK);
-
-    int is_last_arr[FS_MAX_FILES];
-    memset(is_last_arr, 0, sizeof(is_last_arr));
-    fs_print_tree_internal(dir, 0, is_last_arr);
+    print_tree_level(dir, 0, last);
 }
 
+void fs_print_usage(void) {
+    uint32_t total_kb, free_kb;
+    backend->space(&total_kb, &free_kb);
+    terminal_printf("Storage : %s\n", backend->name);
+    terminal_printf("Size    : %u KB\n", (unsigned)total_kb);
+    terminal_printf("Free    : %u KB\n", (unsigned)free_kb);
+    terminal_printf("Items   : %d\n", fs_get_total_files());
+}

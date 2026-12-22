@@ -29,6 +29,9 @@ int trash_origin(const char *name, char *path);
  * by now, it gets a new name. `path` receives where it is. */
 int trash_restore(const char *name, char *path);
 
+/* After deleting something in the trash: forget where it was from */
+int trash_tidy(void);
+
 /* Delete everything in the trash for good */
 int trash_empty(void);
 

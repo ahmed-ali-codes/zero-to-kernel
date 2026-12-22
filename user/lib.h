@@ -69,6 +69,12 @@ int      make_directory(const char *path);
 int      delete_file(const char *path);              /* or empty directory */
 int      copy_file(const char *from, const char *to);   /* or a whole directory. Both
                                                    paths start with '/'; `to` must not exist */
+int      delete_all(const char *path);               /* also a directory that is not empty */
+int      free_name(const char *directory, const char *name, char *path);
+                                   /* `path` becomes the path for a new file: if there
+                                      is an "a.txt" already, that of "a 2.txt" */
+int      same_path(const char *a, const char *b);
+int      is_inside(const char *path, const char *directory);
 int      move_file(const char *from, const char *to);   /* also renames; directories, too */
 int      go_to_directory(const char *path);
 int      read_directory(const char *path, file_info_t **entries);

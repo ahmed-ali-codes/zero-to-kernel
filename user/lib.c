@@ -360,17 +360,46 @@ int read_directory(const char *path, file_info_t **entries) {
 }
 
 /* --------------------------------------------------------------------------
- * Copying files and directories
+ * Copying and deleting files and directories
  * -------------------------------------------------------------------------- */
-static int is_inside(const char *path, const char *directory) {
-    if (strcmp(directory, "/") == 0) return 1;
-    for (; *directory; path++, directory++) {
-        char a = *path, b = *directory;
-        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);          /* as on the disk */
+/* Does `path` start with `start`? Upper and lower case are the same, as on the
+ * disk. */
+static int starts_with(const char *path, const char *start) {
+    for (; *start; path++, start++) {
+        char a = *path, b = *start;
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);
         if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
         if (a != b) return 0;
     }
-    return *path == '/';
+    return 1;
+}
+
+int same_path(const char *a, const char *b) {
+    return strlen(a) == strlen(b) && starts_with(a, b);
+}
+
+int is_inside(const char *path, const char *directory) {
+    if (strcmp(directory, "/") == 0) return strcmp(path, "/") != 0;
+    return starts_with(path, directory) && path[strlen(directory)] == '/';
+}
+
+int free_name(const char *directory, const char *name, char *path) {
+    const char *dot = strrchr(name, '.');
+    size_t length = dot && dot != name ? (size_t)(dot - name) : strlen(name);
+    if (path_resolve(directory, name, path) < 0) return ERR_PATH_TOO_LONG;
+    for (int number = 2; number < 1000; number++) {
+        file_info_t info;
+        char        other[PATH_MAX + 16] = "", digits[12];
+        int result = file_info(path, &info);
+        if (result < 0) return result == ERR_NOT_FOUND ? 0 : result;
+        strncat(other, name, length);
+        strcat(other, " ");
+        itoa(number, digits, 10);
+        strcat(other, digits);
+        strcat(other, name + length);
+        if (path_resolve(directory, other, path) < 0) return ERR_PATH_TOO_LONG;
+    }
+    return ERR_EXISTS;
 }
 
 static int copy_one(const char *from, const char *to) {
@@ -386,17 +415,20 @@ static int copy_one(const char *from, const char *to) {
     return result < 0 ? result : 0;
 }
 
-static void delete_all(const char *directory) {
-    file_info_t *entries;
-    char path[PATH_MAX];
-    int count = read_directory(directory, &entries);
-    for (int i = 0; i < count; i++) {
-        if (path_resolve(directory, entries[i].name, path) < 0) continue;
-        if (entries[i].is_dir) delete_all(path);
-        else delete_file(path);
+int delete_all(const char *path) {
+    if (is_directory(path)) {
+        file_info_t *entries;
+        char inside[PATH_MAX];
+        int result = 0, count = read_directory(path, &entries);
+        if (count < 0) return count;
+        for (int i = 0; i < count && result == 0; i++) {
+            result = path_resolve(path, entries[i].name, inside) < 0 ? ERR_PATH_TOO_LONG
+                                                                     : delete_all(inside);
+        }
+        free(entries);
+        if (result < 0) return result;
     }
-    if (count >= 0) free(entries);
-    delete_file(directory);
+    return delete_file(path);
 }
 
 static int copy_directory(const char *from, const char *to) {

@@ -842,16 +842,6 @@ static void cmd_mkd(const char *arg) {
   else printf("Directory created: %s\n", path);
 }
 
-/* File names on the disk ignore upper and lower case */
-static int same_path(const char *a, const char *b) {
-  for (;; a++, b++) {
-    char x = (*a >= 'A' && *a <= 'Z') ? *a + 32 : *a;
-    char y = (*b >= 'A' && *b <= 'Z') ? *b + 32 : *b;
-    if (x != y) return 0;
-    if (x == '\0') return 1;
-  }
-}
-
 static void cmd_deld(const char *arg) {
   if (!arg || *arg == '\0') {
     print("Usage: deld [dir]\n");

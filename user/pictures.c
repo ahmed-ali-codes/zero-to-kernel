@@ -333,6 +333,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     window_resizable(&window, 420, 200);
+    draw();                                      /* loading can take a moment */
     load();
 
     for (;;) {

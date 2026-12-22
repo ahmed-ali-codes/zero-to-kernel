@@ -100,24 +100,31 @@ static int line_of(int index) {
     return line;
 }
 
+/* A row ends after a space or tab if it has one, so that words stay whole. The space
+ * behind a word that just fits may stand in the margin. */
 static void find_rows(void) {
     line_count = line_of(length);            /* the room for the numbers depends on it */
-    int col = 0, limit = columns();
+    int col = 0, limit = columns(), word = 0;    /* where the last word of the row starts */
     row_count = 0;
     add_row(0);
     for (int i = 0; i < length; i++) {
         if (text[i] == '\n') {
             add_row(i + 1);
-            col = 0;
+            col  = 0;
+            word = i + 1;
             continue;
         }
-        int width = width_of(text[i], col);
-        if (col + width > limit) {
+        int width = width_of(text[i], col), space = text[i] == ' ' || text[i] == '\t';
+        if (width && col + width > limit && !(text[i] == ' ' && col == limit)) {
+            if (!space && word > starts[row_count - 1]) i = word;
             add_row(i);
             col   = 0;
+            word  = i;
+            space = text[i] == ' ' || text[i] == '\t';
             width = width_of(text[i], 0);
         }
         col += width;
+        if (space) word = i + 1;
     }
 }
 
@@ -763,8 +770,8 @@ static void draw(void) {
     }
     int row = row_of(cursor) - first_row;
     if (row >= 0 && row < shown) {
-        draw_rect(s, rect(text_left() + column_of(cursor) * FONT_WIDTH - 1, top + row * FONT_HEIGHT, 2,
-                          FONT_HEIGHT), CARET);
+        int x = text_left() + column_of(cursor) * FONT_WIDTH - 1, last = s->width - SCROLLBAR - 2;
+        draw_rect(s, rect(x < last ? x : last, top + row * FONT_HEIGHT, 2, FONT_HEIGHT), CARET);
     }
     if (row_count > shown) {
         int room = s->height - TOOLBAR - STATUS, size = room * shown / row_count;
@@ -833,7 +840,7 @@ static void edit_key(int key, int modifiers) {
         case KEY_PAGE_UP:    move_rows(-rows_shown(), select);       break;
         case KEY_PAGE_DOWN:  move_rows(rows_shown(), select);        break;
         case KEY_HOME:       move_to(starts[row], select);           break;
-        case KEY_END:        move_to(index_at(row, columns()), select);  break;
+        case KEY_END:        move_to(index_at(row, columns() + 1), select);  break;
         case KEY_BACKSPACE:  delete_at(cursor - 1);                  break;
         case KEY_DELETE:     delete_at(cursor);                      break;
         case KEY_ENTER:      insert_text("\n", 1);                   break;

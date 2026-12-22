@@ -39,12 +39,15 @@ typedef struct {
     char   key[PATH_MAX];                /* the path of a file, the label of an app */
     kind_t kind;
     int    column, row;                  /* column 0 is on the right; -1 = no room */
+    int    marked;                       /* selected, maybe together with others */
+    int    was_marked;                   /* before the user began to draw a frame */
 } icon_t;
 
 #define ICONS_MAX (APPS + FILES_MAX)
 static icon_t icons[ICONS_MAX];          /* first the apps */
 static int    icon_count = 0;
-static int    selected = -1, target = -1;
+static int    selected = -1;             /* the marked one that was clicked last */
+static int    target = -1;
 
 static icon_t old_icons[ICONS_MAX];      /* where they were before */
 static int    old_count = 0;
@@ -88,13 +91,14 @@ static void find_icons(void) {
     icon_count = 0;
     for (int i = 0; i < APPS; i++) {
         icon_t *icon = &icons[icon_count++];
+        icon->marked = icon->was_marked = 0;
         strcpy(icon->key, apps[i].label);
         icon->kind = apps[i].kind;
     }
     int count = fs_list(DESKTOP_DIRECTORY, files, FILES_MAX);
     if (count > FILES_MAX) count = FILES_MAX;
     for (int i = 0; i < count; i++) {
-        icon_t icon;
+        icon_t icon = {0};
         if (path_resolve(DESKTOP_DIRECTORY, files[i].name, icon.key) < 0) continue;
         icon.kind = kind_of(&files[i], icon.key);
         int k = icon_count++;
@@ -132,6 +136,12 @@ static int take_cell(rect_t area, icon_t *icon, int column, int row) {
     return 1;
 }
 
+static void take_first_cell(rect_t area, icon_t *icon) {
+    for (int k = 0; icon->column < 0 && k < columns(area) * rows(area); k++) {
+        take_cell(area, icon, k / rows(area), k % rows(area));
+    }
+}
+
 /* Icons keep their old places; new ones get the first free cell. Returns 1 if
  * there are other icons than before. */
 static int place_icons(rect_t area) {
@@ -139,18 +149,17 @@ static int place_icons(rect_t area) {
     for (int i = 0; i < icon_count; i++) icons[i].column = icons[i].row = -1;
     for (int i = 0; i < icon_count; i++) {
         int old = find_key(old_icons, old_count, icons[i].key);
-        if (old >= 0) take_cell(area, &icons[i], old_icons[old].column, old_icons[old].row);
-        else if (strcmp(icons[i].key, expected.key) == 0) {
+        if (old >= 0) {
+            take_cell(area, &icons[i], old_icons[old].column, old_icons[old].row);
+            icons[i].marked     = old_icons[old].marked;
+            icons[i].was_marked = old_icons[old].was_marked;
+        } else if (strcmp(icons[i].key, expected.key) == 0) {
             take_cell(area, &icons[i], expected.column, expected.row);
             expected.key[0] = '\0';
         }
         if (old < 0) different = 1;
     }
-    for (int i = 0; i < icon_count; i++) {
-        for (int k = 0; icons[i].column < 0 && k < columns(area) * rows(area); k++) {
-            take_cell(area, &icons[i], k / rows(area), k % rows(area));
-        }
-    }
+    for (int i = 0; i < icon_count; i++) take_first_cell(area, &icons[i]);
     return different;
 }
 
@@ -383,7 +392,7 @@ void icons_draw(const surface_t *s, rect_t area) {
         }
         draw_picture(s, icons[i].kind, c.x + (CELL_WIDTH - PICTURE) / 2, c.y + 8);
         if (i == selected && renaming) draw_typed(s, c);
-        else draw_label(s, c, icons_name(i), i == selected);
+        else draw_label(s, c, icons_name(i), icons[i].marked);
     }
 }
 
@@ -400,11 +409,62 @@ int icons_at(rect_t area, int x, int y) {
 }
 
 void icons_select(int index) {
+    for (int i = 0; i < icon_count; i++) icons[i].marked = i == index;
     selected = index;
     renaming = 0;
 }
 
-int icons_selected(void) { return selected; }
+void icons_mark(int index, int on) {
+    icons[index].marked = on;
+    renaming = 0;
+    if (on) {
+        selected = index;
+        return;
+    }
+    if (selected == index) selected = -1;
+    for (int i = 0; i < icon_count && selected < 0; i++) {
+        if (icons[i].marked) selected = i;
+    }
+}
+
+int icons_is_marked(int index) { return icons[index].marked; }
+int icons_selected(void)       { return selected; }
+
+int icons_marked_count(void) {
+    int count = 0;
+    for (int i = 0; i < icon_count; i++) count += icons[i].marked;
+    return count;
+}
+
+void icons_frame_start(void) {
+    for (int i = 0; i < icon_count; i++) icons[i].was_marked = icons[i].marked;
+}
+
+int icons_frame(rect_t area, rect_t frame) {
+    int different = 0;
+    for (int i = 0; i < icon_count; i++) {
+        rect_t c = cell(area, &icons[i]);
+        rect_t inner = rect(c.x + 24, c.y + 8, c.width - 48, c.height - 24);
+        int on = icons[i].was_marked ||
+                 (icons[i].column >= 0 && !rect_is_empty(rect_overlap(inner, frame)));
+        if (on == icons[i].marked) continue;
+        icons_mark(i, on);
+        different = 1;
+    }
+    return different;
+}
+
+const char *icons_marked_paths(void) {
+    static char text[FILES_MAX * PATH_MAX];
+    char *end = text;
+    for (int i = APPS; i < icon_count; i++) {
+        if (!icons[i].marked) continue;
+        if (end > text) *end++ = '\t';
+        end += strlen(strcpy(end, icons[i].key));
+    }
+    *end = '\0';
+    return text;
+}
 
 const char *icons_path(int index) { return index >= APPS ? icons[index].key : 0; }
 
@@ -440,18 +500,42 @@ static void cell_at(rect_t area, int x, int y, int *column, int *row) {
     if (*row >= rows(area)) *row = rows(area) - 1;
 }
 
+/* All marked ones, by this many cells. Where that is not possible, they stay, or
+ * go to the first free cell. */
+static void move_marked(rect_t area, int columns_left, int rows_down) {
+    static int from_column[ICONS_MAX], from_row[ICONS_MAX];
+    for (int i = 0; i < icon_count; i++) {
+        from_column[i] = icons[i].column;
+        from_row[i]    = icons[i].row;
+        if (icons[i].marked) icons[i].column = icons[i].row = -1;
+    }
+    for (int i = 0; i < icon_count; i++) {
+        if (!icons[i].marked || from_column[i] < 0) continue;
+        take_cell(area, &icons[i], from_column[i] + columns_left, from_row[i] + rows_down);
+    }
+    for (int i = 0; i < icon_count; i++) {
+        if (icons[i].column < 0) take_cell(area, &icons[i], from_column[i], from_row[i]);
+    }
+    for (int i = 0; i < icon_count; i++) take_first_cell(area, &icons[i]);
+}
+
 void icons_put(rect_t area, int x, int y) {
     int column, row;
     if (selected < 0) return;
+    icon_t *icon = &icons[selected];
     cell_at(area, x, y, &column, &row);
+    if (icon->column == column && icon->row == row) return;
     int other = icon_in(column, row, icon_count);
-    if (other == selected) return;
-    if (other >= 0) {
-        icons[other].column = icons[selected].column;
-        icons[other].row    = icons[selected].row;
+    if (icons_marked_count() > 1) {
+        move_marked(area, column - icon->column, row - icon->row);
+    } else {
+        if (other >= 0) {
+            icons[other].column = icon->column;
+            icons[other].row    = icon->row;
+        }
+        icon->column = column;
+        icon->row    = row;
     }
-    icons[selected].column = column;
-    icons[selected].row    = row;
     arranged = save_wanted = 1;
 }
 

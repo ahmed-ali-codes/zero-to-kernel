@@ -27,9 +27,22 @@ void icons_draw(const surface_t *s, rect_t area);
 /* The icon at a point, or -1 */
 int  icons_at(rect_t area, int x, int y);
 
-/* Only one icon can be selected; -1 = none */
+/* Select only this one; -1 = none */
 void icons_select(int index);
-int  icons_selected(void);
+
+/* Add one to the others, or take it out */
+void icons_mark(int index, int on);
+int  icons_is_marked(int index);
+int  icons_marked_count(void);
+int  icons_selected(void);               /* the one that was clicked last, or -1 */
+
+/* The user draws a frame: select what it touches, and what was selected at its
+ * start. Returns 1 if that has changed. */
+void icons_frame_start(void);
+int  icons_frame(rect_t area, rect_t frame);
+
+/* The paths of the selected files with a tab in between; "" for only apps */
+const char *icons_marked_paths(void);
 
 const char *icons_name(int index);
 
@@ -49,7 +62,8 @@ const char *icons_directory(int index);
 /* Show that something would go there; -1 = nowhere */
 void icons_set_target(int index);
 
-/* Put the selected icon here. If there is another one, they change places. */
+/* Put the selected icon here. If there is another one, they change places. If
+ * several are selected, they keep their distances, as far as there is room. */
 void icons_put(rect_t area, int x, int y);
 
 /* A file with this path will appear in /desktop; its icon belongs here */

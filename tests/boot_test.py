@@ -68,7 +68,7 @@ KEYS = {
 
 
 class MiniOS:
-    def __init__(self, iso, qemu, workdir, ram="32M", disk=None, kernel=None,
+    def __init__(self, iso, qemu, workdir, ram="32M", disk=None, kernel=None, disk_speed=None,
                  sound=None):
         os.makedirs(workdir)
         self.disk = disk
@@ -83,7 +83,8 @@ class MiniOS:
             "-no-reboot", "-serial", "file:" + self.log_path,
             "-monitor", "unix:%s,server=on,wait=off" % monitor_path,
         ] + (["-kernel", kernel] if kernel else ["-cdrom", iso, "-boot", "d"])
-          + (["-drive", "file=%s,format=raw,if=ide,index=0" % disk] if disk else [])
+          + (["-drive", "file=%s,format=raw,if=ide,index=0%s" % (
+                 disk, ",bps=%d" % disk_speed if disk_speed else "")] if disk else [])
           + (["-audiodev", "wav,id=sound,path=" + sound, "-device", "AC97,audiodev=sound"]
              if sound else []))
         self.monitor = socket.socket(socket.AF_UNIX)
@@ -897,8 +898,8 @@ def test_right_click(vm):
     x, y = 68 + 56, 76 + 56
     vm.wait_for_color((x + 300, y - 12), BLUE)
     time.sleep(0.3)
-    vm.right_click(x + 200, y + 300)                # on nothing
-    vm.click(x + 220, y + 300 + 4 + 22 + 11)        # "New folder"
+    vm.right_click(x + 200, y + 200)                # on nothing
+    vm.click(x + 220, y + 200 + 4 + 22 + 11)        # "New folder"
     vm.type("clicked\n")
     time.sleep(0.3)
     vm.right_click(x + 200, y + 90)                 # on /clicked, after /bin
@@ -1065,8 +1066,9 @@ def test_icon_places(vm):
     vm.click(*cell(0, 3), to=cell(3, 7))            # Paint
     vm.click(*cell(3, 7), to=cell(3, 6))            # at once: this is no double click
     vm.wait_for_color((column + 8, cell(3, 6)[1] - 8), (0x2F, 0x6F, 0xDE))
-    assert vm.colors((500, 36))[0] == BLUE          # so the terminal is still in front
+    vm.wait_for_color((500, 36), GREY)              # the user works on the desktop
     vm.run("new /desktop/one.txt")                  # goes to the gap that Paint left
+    assert vm.colors((500, 36))[0] == BLUE          # typing brings the terminal back
     time.sleep(1)
     vm.right_click(*cell(0, 3))
     vm.click(cell(0, 3)[0], cell(0, 3)[1] + 4 + 2 * 22 + 11)     # "Rename"
@@ -1241,9 +1243,88 @@ def test_unsaved_work(vm):
     vm.type("bye\n")
     vm.wait_for("unsaved work")
     vm.type("exit\n")
-    time.sleep(0.5)
+    vm.wait_for_color((500, 36), BLUE)
+    vm.key("alt-f4")                                # the terminal with the editor, too
+    vm.wait_for_color((680, 50), (0xFB, 0xFB, 0xFC))
+    vm.key("esc")                                   # closes the menu
+    time.sleep(0.3)
     vm.key("esc")                                   # saves and ends the editor
     vm.wait_for(re.escape(PROMPT) + "$")
+
+
+def test_undo(vm):
+    """Take back what was done in Files and on the desktop, the last thing first."""
+    for command in ("mkd /from", "mkd /to", "new /from/a.txt", "new /from/b.txt",
+                    "new /desktop/one.txt", "write /from/a.txt\nnew text"):
+        vm.type(command + "\n")
+        time.sleep(0.4)
+    open_two_folders(vm)
+    file = (300, 546)
+    vm.click(*file, to=(300, 300))                  # move a.txt
+    time.sleep(0.8)
+    vm.copy_with_ctrl(file, (300, 300))             # copy b.txt
+    vm.click(*file)
+    vm.key("f2")                                    # rename b.txt
+    for _ in range(5):
+        vm.key("backspace")
+    vm.type("c\n")
+    time.sleep(0.4)
+    vm.key("delete")
+    time.sleep(0.6)
+    icon = cell(0, 5)
+    vm.right_click(*icon)
+    vm.click(icon[0] + 20, icon[1] + 4 + 3 * 22 + 11)     # delete one.txt
+    time.sleep(1.2)
+
+    def undo():
+        vm.key("ctrl-z")
+        time.sleep(1)
+
+    vm.click(800, 600)
+    undo()                                          # one.txt is back
+    vm.wait_for_color((icon[0] - 8, icon[1] - 10), (0xFB, 0xFB, 0xF8))
+    vm.click(300, 700)                              # the others in Files
+    undo()
+    undo()
+    vm.click(372, 752)
+    expect(vm.run("look /from/b.txt"), "b.txt")
+    vm.type("undo\n")                               # and in a terminal
+    vm.wait_for("Undone: b.txt: copied to /to")
+    vm.type("undo\n")
+    vm.wait_for("Undone: a.txt: moved to /to")
+    expect(vm.run("see /from/a.txt"), "new text")
+    expect(vm.run("undo"), "Nothing to undo")
+
+
+def test_copy_progress(vm):
+    """On a slow disk: cancel one copy, and let one finish."""
+    vm.type("bigfile /desktop/big.bin 5000\n")
+    vm.wait_for(r"checked 5000 KB.*\n", timeout=30)
+    vm.type("files /root &\n")
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(1)
+    window, button = (300, 300), (630, 482)
+    bar, end = (215, 482), (560, 482)               # its first and last part
+    vm.copy_with_ctrl(cell(0, 5), window)
+    vm.wait_for_color(bar, BLUE)
+    vm.click(*button)
+    vm.wait_for_color(end, (0x2A, 0x33, 0x3F))
+    vm.copy_with_ctrl(cell(0, 5), window)
+    vm.wait_for_color(bar, BLUE)
+    time.sleep(2)
+    vm.wait_for_color(end, (0x2A, 0x33, 0x3F))
+    vm.key("alt-f4")
+    time.sleep(0.5)
+    vm.type("\n")
+    expect(vm.run("look /root/big.bin"), "big.bin")
+    copies = []
+    for path in ("::/desktop/big.bin", "::/root/big.bin"):
+        copies.append(os.path.join(os.path.dirname(vm.log_path), str(len(copies))))
+        linux("mcopy", "-n", "-i", vm.disk, path, copies[-1])
+    with open(copies[0], "rb") as one, open(copies[1], "rb") as two:
+        assert one.read() == two.read(), "the copy is different"
+    assert os.path.getsize(copies[1]) == 5000 * 1024
+    assert linux("mdir", "-b", "-i", vm.disk, "::/root").count("big") == 1
 
 
 def test_text_menus(vm):
@@ -1393,6 +1474,9 @@ MOVE_TESTS = [test_boot, test_drag_between_windows, test_power_off]
 MOVE_IN_RAM_TESTS = [test_boot_without_disk] + MOVE_TESTS[1:]
 REPLACE_TESTS = [test_boot, test_copy_and_replace, test_power_off]
 REPLACE_IN_RAM_TESTS = [test_boot_without_disk] + REPLACE_TESTS[1:]
+UNDO_TESTS = [test_boot, test_undo, test_power_off]
+UNDO_IN_RAM_TESTS = [test_boot_without_disk] + UNDO_TESTS[1:]
+PROGRESS_TESTS = [test_boot, test_copy_progress, test_power_off]
 SEVERAL_TESTS = [test_boot, test_several_icons, test_power_off]
 START_TESTS = [test_boot_without_disk, test_start_menu, test_unsaved_work, test_power_off_in_menu]
 ICONS_IN_RAM_TESTS = [test_boot_without_disk] + ICON_TESTS[1:]
@@ -1561,6 +1645,16 @@ def main():
         def replace_in_ram():
             return machine("replace-in-ram", REPLACE_IN_RAM_TESTS)
 
+        def undo():
+            return machine("undo", UNDO_TESTS, disk=new_disk(workdir, "undo.img", programs))
+
+        def undo_in_ram():
+            return machine("undo-in-ram", UNDO_IN_RAM_TESTS)
+
+        def progress():
+            return machine("progress", PROGRESS_TESTS, disk_speed=4000000,
+                           disk=new_disk(workdir, "progress.img", programs))
+
         def several():
             return machine("several", SEVERAL_TESTS, disk=new_disk(workdir, "several.img", programs))
 
@@ -1582,7 +1676,8 @@ def main():
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
                   icons_in_ram, places, move, move_in_ram, replace,
-                  replace_in_ram, several, start_menu, calculator, no_disk, text_mode, little_ram]
+                  replace_in_ram, undo, undo_in_ram, progress, several, start_menu,
+                  calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

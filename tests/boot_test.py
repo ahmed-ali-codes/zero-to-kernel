@@ -63,7 +63,7 @@ BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 KEYS = {
     " ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus",
     "+": "shift-equal", "*": "shift-8", "_": "shift-minus", "\n": "ret", "&": "shift-7",
-    "=": "equal", "%": "shift-5",
+    "=": "equal", "%": "shift-5", "<": "shift-comma", ">": "shift-dot",
 }
 
 
@@ -1459,6 +1459,89 @@ def test_replace(vm):
     expect(vm.run("see /root/find.txt"), "a cat, xy dog and xy end")
 
 
+def test_lines(vm):
+    """The numbers next to the text, and "Go to line"."""
+    vm.run("new lines.txt")
+    vm.type("write lines.txt\nend\n")
+    time.sleep(0.4)
+    vm.type("run notepad lines.txt &\n")
+    vm.wait_for_color((500, 36), GREY)
+    left = (70, 300)
+    vm.wait_for_color(left, (0xEF, 0xEF, 0xEA))
+    for i in range(12):
+        vm.key("ret")
+    for line in ("g", "4"), ("g", "9", "9"), ("g", "1", "1"):
+        vm.key("ctrl-" + line[0])
+        vm.type("".join(line[1:]) + "x\n")         # letters are ignored
+        vm.type("<%s>" % "".join(line[1:]))
+    vm.key("ctrl-l")
+    vm.wait_for_color(left, (0xFB, 0xFB, 0xF8))
+    vm.key("ctrl-l")
+    vm.wait_for_color(left, (0xEF, 0xEF, 0xEA))
+    vm.key("ctrl-s")
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 30), BLUE)
+    expect(vm.run("see lines.txt"), "\n\n\n<4>" + "\n" * 7 + "<11>\n\n<99>end")
+
+
+def test_search_history(vm):
+    """Ctrl+R finds old commands by a part of them."""
+    vm.run("wrt first apple")
+    vm.run("wrt second apple")
+    vm.type("wrt un")
+    vm.key("ctrl-r")
+    vm.type("APPLE")
+    vm.key("ctrl-r")                                # the one before
+    vm.type("\n")
+    vm.wait_for("\nfirst apple")
+    vm.type("wrt un")
+    vm.key("ctrl-r")
+    vm.type("appleq")                               # not found
+    vm.key("esc")
+    vm.type("changed\n")
+    vm.wait_for("\nunchanged")
+    vm.key("ctrl-r")
+    vm.type("appleq")
+    vm.key("backspace")                             # found again: the last one used
+    vm.key("end")
+    vm.type("s\n")
+    vm.wait_for("\nfirst apples")
+
+
+def test_screenshot(vm):
+    """Print Screen saves the screen, with an open menu but without the pointer."""
+    white = (0xFB, 0xFB, 0xFC)
+    empty = vm.colors((990, 700))[0]
+    vm.click(*START)
+    vm.wait_for_color((100, 600), white)
+    vm.move(100, 600)
+    vm.key("print")
+    vm.wait_for_color((990, 700), RED)             # "Saved as ..."
+    vm.wait_for_color((100, 700), white)            # still open
+    vm.key("esc")
+    vm.wait_for_color((990, 700), empty)
+    vm.key("alt-print")
+    vm.wait_for_color((990, 700), RED)
+
+
+def test_screenshot_on_linux(vm):
+    """The same picture outside of MiniOS."""
+    copy = vm.disk + ".bmp"
+    linux("mcopy", "-i", vm.disk, "::/desktop/screenshot 2.bmp", copy)
+    linux("mcopy", "-o", "-i", vm.disk, "::/desktop/screenshot.bmp", copy)
+    with open(copy, "rb") as f:
+        data = f.read()
+    start, _, width, height = struct.unpack("<IIii", data[10:26])
+    assert data[:2] == b"BM" and (width, height) == (1024, 768), data[:26]
+
+    def color(x, y):
+        at = start + (height - 1 - y) * width * 3 + x * 3
+        return tuple(reversed(data[at:at + 3]))
+    assert color(500, 30) == BLUE, color(500, 30)
+    menu = [color(100 + i, 600 + 2 * i) for i in range(8)]      # the pointer was there
+    assert (0xFF, 0xFF, 0xFF) not in menu and color(100, 700) == (0xFB, 0xFB, 0xFC), menu
+
+
 def test_icon_properties(vm):
     """The window with the properties opens for one icon and for several."""
     paper = (0xFB, 0xFB, 0xFC)
@@ -1740,6 +1823,8 @@ UNDO_TESTS = [test_boot, test_undo, test_power_off]
 UNDO_IN_RAM_TESTS = [test_boot_without_disk] + UNDO_TESTS[1:]
 FIND_TESTS = [test_find, test_properties, test_wrapping, test_replace, test_icon_properties,
               test_power_off]
+LINES_TESTS = [test_boot, test_lines, test_search_history, test_screenshot, test_power_off,
+               test_screenshot_on_linux]
 HISTORY_KEPT_TESTS = [test_history_is_kept, test_power_off]
 SORTING_TESTS = [test_boot, test_sorting, test_tab_key, test_power_off]
 SORTING_IN_RAM_TESTS = [test_boot_without_disk] + SORTING_TESTS[1:]
@@ -1923,6 +2008,9 @@ def main():
             return (machine("find", FIND_TESTS, disk=disk) and
                     machine("history-kept", HISTORY_KEPT_TESTS, disk=disk))
 
+        def lines():
+            return machine("lines", LINES_TESTS, disk=new_disk(workdir, "lines.img", programs))
+
         def sorting():
             return machine("sorting", SORTING_TESTS, disk=new_disk(workdir, "sorting.img", programs))
 
@@ -1954,7 +2042,7 @@ def main():
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
                   icons_in_ram, places, move, move_in_ram, replace,
-                  replace_in_ram, undo, undo_in_ram, find, sorting, sorting_in_ram, progress, several, start_menu,
+                  replace_in_ram, undo, undo_in_ram, find, lines, sorting, sorting_in_ram, progress, several, start_menu,
                   calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))

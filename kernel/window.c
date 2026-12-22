@@ -175,7 +175,8 @@ void window_send(window_t *w, int type, int x, int y, int key, int modifiers) {
     } else {
         /* Of several moves in a row, only the last one matters */
         int last = (w->event_first + w->event_count - 1) % EVENT_QUEUE;
-        if (type == EVENT_MOUSE_MOVE && w->event_count && w->events[last].type == type) {
+        if ((type == EVENT_MOUSE_MOVE || type == EVENT_DRAG) && w->event_count &&
+            w->events[last].type == type) {
             w->events[last] = event;
         } else if (w->event_count < EVENT_QUEUE) {
             w->events[(w->event_first + w->event_count++) % EVENT_QUEUE] = event;

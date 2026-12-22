@@ -125,6 +125,18 @@
 #define SYS_MOVE          44   /* (path, new path)          move or rename a
                                                             file or directory  */
 
+/* Dragging files with the mouse, also to other windows and the desktop */
+#define SYS_DRAG          45   /* (paths, length, label)    after EVENT_MOUSE_DOWN
+                                                            in our window. Tabs
+                                                            separate the paths;
+                                                            the label is shown
+                                                            at the pointer     */
+#define SYS_DROPPED       46   /* (buffer, size)            the paths dragged last;
+                                                            works like SYS_PASTE */
+#define SYS_NOTICE        47   /* (text)                    show it above the
+                                                            taskbar for a few
+                                                            seconds            */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 
@@ -187,6 +199,8 @@ typedef enum {
     EVENT_CLOSE,                    /* the user wants the window to go away */
     EVENT_RESIZE,                   /* x, y: wanted width and height */
     EVENT_RIGHT_DOWN,               /* the right mouse button, like EVENT_MOUSE_DOWN */
+    EVENT_DRAG,                     /* files are dragged over us, at x, y; -1, -1: no more */
+    EVENT_DROP,                     /* and dropped here, see SYS_DROPPED */
 } event_type_t;
 
 typedef struct {

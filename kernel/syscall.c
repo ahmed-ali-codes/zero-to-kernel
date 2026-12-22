@@ -9,6 +9,7 @@
 #include "../include/syscall.h"
 #include "../include/clipboard.h"
 #include "../include/desktop.h"
+#include "../include/drag.h"
 #include "../include/filesystem.h"
 #include "../include/idt.h"
 #include "../include/memory.h"
@@ -252,6 +253,25 @@ static int sys_paste(uint32_t buffer, uint32_t size) {
     return (int)length;
 }
 
+static int sys_drag(uint32_t paths, uint32_t length, uint32_t label) {
+    char text[DRAG_LABEL_MAX];
+    if (!readable(paths, length) || get_text(label, text, sizeof(text)) < 0) return ERR_FAILED;
+    return drag_request((const char *)paths, length, text);
+}
+
+static int sys_dropped(uint32_t buffer, uint32_t size) {
+    if (size > CLIPBOARD_MAX) size = CLIPBOARD_MAX;
+    if (!writable(buffer, size)) return ERR_FAILED;
+    return drag_read((char *)buffer, size);
+}
+
+static int sys_notice(uint32_t text) {
+    char copy[DRAG_LABEL_MAX];
+    if (get_text(text, copy, sizeof(copy)) < 0) return ERR_FAILED;
+    desktop_notice(copy);
+    return 0;
+}
+
 static int sys_sound(uint32_t samples, uint32_t frames) {
     if (frames > MAX_FILE_SIZE / 4 || samples % 2 || !readable(samples, frames * 4)) return ERR_FAILED;
     return sound_play((const int16_t *)samples, frames);
@@ -308,6 +328,9 @@ static int system_call(const registers_t *r) {
         case SYS_WINDOW_CLOSE: return window_close((int)r->ebx);
         case SYS_COPY:         return sys_copy(r->ebx, r->ecx);
         case SYS_PASTE:        return sys_paste(r->ebx, r->ecx);
+        case SYS_DRAG:         return sys_drag(r->ebx, r->ecx, r->edx);
+        case SYS_DROPPED:      return sys_dropped(r->ebx, r->ecx);
+        case SYS_NOTICE:       return sys_notice(r->ebx);
         case SYS_SOUND:        return sys_sound(r->ebx, r->ecx);
         case SYS_VOLUME:       return sound_volume((int)r->ebx);
         case SYS_SETTINGS:

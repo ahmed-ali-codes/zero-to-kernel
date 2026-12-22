@@ -3,7 +3,10 @@
  * ============================================================================ */
 
 #include "../include/icons.h"
+#include "../include/desktop.h"
 #include "../include/filesystem.h"
+#include "../include/keys.h"
+#include "../include/memory.h"
 #include "../include/string.h"
 #include "../include/timer.h"
 
@@ -32,10 +35,27 @@ static const struct {
 };
 #define APPS ((int)(sizeof(apps) / sizeof(apps[0])))
 
-static file_info_t files[FILES_MAX];
-static kind_t      kinds[FILES_MAX];
-static int         file_count = 0;
-static int         selected = -1;
+typedef struct {
+    char   key[PATH_MAX];                /* the path of a file, the label of an app */
+    kind_t kind;
+    int    column, row;                  /* column 0 is on the right; -1 = no room */
+} icon_t;
+
+#define ICONS_MAX (APPS + FILES_MAX)
+static icon_t icons[ICONS_MAX];          /* first the apps */
+static int    icon_count = 0;
+static int    selected = -1, target = -1;
+
+static icon_t old_icons[ICONS_MAX];      /* where they were before */
+static int    old_count = 0;
+static icon_t expected;                  /* key "" = none */
+
+static int    arranged = 0;              /* the user has moved one: keep all places */
+static int    save_wanted = 0, forget_wanted = 0;
+
+static int    renaming = 0;
+static char   typed[PATH_MAX];
+static char   rename_from[PATH_MAX] = "", rename_to[PATH_MAX];
 
 /* --------------------------------------------------------------------------
  * The files
@@ -50,49 +70,192 @@ static int has_ending(const char *name, const char *ending) {
     return 1;
 }
 
-static kind_t kind_of(const file_info_t *file) {
+static kind_t kind_of(const file_info_t *file, const char *path) {
     static const char *const pictures[] = {".png", ".jpg", ".jpeg", ".bmp"};
-    char path[PATH_MAX], start[4];
+    char start[4];
     if (file->is_dir) return FOLDER;
     if (has_ending(file->name, ".wav")) return SOUND;
     for (int i = 0; i < 4; i++) {
         if (has_ending(file->name, pictures[i])) return PICTURES;
     }
-    if (path_resolve(DESKTOP_DIRECTORY, file->name, path) == 0 &&
-        fs_read(path, 0, start, 4) == 4 && memcmp(start, "\x7F" "ELF", 4) == 0) return PROGRAM;
+    if (fs_read(path, 0, start, 4) == 4 && memcmp(start, "\x7F" "ELF", 4) == 0) return PROGRAM;
     return PAPER;
 }
 
-static void load(void) {
-    char old[PATH_MAX] = "";
-    if (selected >= APPS) strcpy(old, files[selected - APPS].name);
-
+/* The apps, then the files sorted by name; still without places */
+static void find_icons(void) {
+    static file_info_t files[FILES_MAX];
+    icon_count = 0;
+    for (int i = 0; i < APPS; i++) {
+        icon_t *icon = &icons[icon_count++];
+        strcpy(icon->key, apps[i].label);
+        icon->kind = apps[i].kind;
+    }
     int count = fs_list(DESKTOP_DIRECTORY, files, FILES_MAX);
     if (count > FILES_MAX) count = FILES_MAX;
-    file_count = count < 0 ? 0 : count;
-    for (int i = 1; i < file_count; i++) {
-        file_info_t moving = files[i];
-        int k = i;
-        for (; k > 0 && strcmp(files[k - 1].name, moving.name) > 0; k--) files[k] = files[k - 1];
-        files[k] = moving;
-    }
-    if (selected >= APPS) selected = -1;
-    for (int i = 0; i < file_count; i++) {
-        kinds[i] = kind_of(&files[i]);
-        if (old[0] && strcmp(files[i].name, old) == 0) selected = APPS + i;
+    for (int i = 0; i < count; i++) {
+        icon_t icon;
+        if (path_resolve(DESKTOP_DIRECTORY, files[i].name, icon.key) < 0) continue;
+        icon.kind = kind_of(&files[i], icon.key);
+        int k = icon_count++;
+        for (; k > APPS && strcmp(icons[k - 1].key, icon.key) > 0; k--) icons[k] = icons[k - 1];
+        icons[k] = icon;
     }
 }
 
-int icons_update(void) {
+/* --------------------------------------------------------------------------
+ * Their places
+ * -------------------------------------------------------------------------- */
+static int columns(rect_t area) { return area.width / CELL_WIDTH; }
+static int rows(rect_t area)    { return area.height / CELL_HEIGHT; }
+
+/* The icon in a cell among the first `count`, or -1 */
+static int icon_in(int column, int row, int count) {
+    for (int i = 0; i < count; i++) {
+        if (icons[i].column == column && icons[i].row == row) return i;
+    }
+    return -1;
+}
+
+static int find_key(const icon_t *list, int count, const char *key) {
+    for (int i = 0; i < count; i++) {
+        if (strcmp(list[i].key, key) == 0) return i;
+    }
+    return -1;
+}
+
+static int take_cell(rect_t area, icon_t *icon, int column, int row) {
+    if (column < 0 || row < 0 || column >= columns(area) || row >= rows(area) ||
+        icon_in(column, row, icon_count) >= 0) return 0;
+    icon->column = column;
+    icon->row    = row;
+    return 1;
+}
+
+/* Icons keep their old places; new ones get the first free cell. Returns 1 if
+ * there are other icons than before. */
+static int place_icons(rect_t area) {
+    int different = icon_count != old_count;
+    for (int i = 0; i < icon_count; i++) icons[i].column = icons[i].row = -1;
+    for (int i = 0; i < icon_count; i++) {
+        int old = find_key(old_icons, old_count, icons[i].key);
+        if (old >= 0) take_cell(area, &icons[i], old_icons[old].column, old_icons[old].row);
+        else if (strcmp(icons[i].key, expected.key) == 0) {
+            take_cell(area, &icons[i], expected.column, expected.row);
+            expected.key[0] = '\0';
+        }
+        if (old < 0) different = 1;
+    }
+    for (int i = 0; i < icon_count; i++) {
+        for (int k = 0; icons[i].column < 0 && k < columns(area) * rows(area); k++) {
+            take_cell(area, &icons[i], k / rows(area), k % rows(area));
+        }
+    }
+    return different;
+}
+
+/* A line of ICONS_FILE is the column, the row and the key */
+static void read_places(void) {
+    void *data;
+    int   size = fs_load(ICONS_FILE, &data);
+    if (size < 0) return;
+    char *line = data;
+    line[size] = '\0';
+    old_count = 0;
+    while (*line && old_count < ICONS_MAX) {
+        icon_t *icon = &old_icons[old_count];
+        char *end = strchr(line, '\n'), *space = strchr(line, ' ');
+        if (end) *end = '\0';
+        char *name = space ? strchr(space + 1, ' ') : 0;
+        if (name && strlen(name + 1) < PATH_MAX) {
+            icon->column = atoi(line);
+            icon->row    = atoi(space + 1);
+            strcpy(icon->key, name + 1);
+            old_count++;
+        }
+        if (!end) break;
+        line = end + 1;
+    }
+    kfree(data);
+    arranged = 1;
+}
+
+static int write_places(void) {
+    char  number[12];
+    char *text = kmalloc(ICONS_MAX * (PATH_MAX + 2 * sizeof(number)) + 1);
+    if (!text) return ERR_NO_MEMORY;
+    char *end = text;
+    for (int i = 0; i < icon_count; i++) {
+        if (icons[i].column < 0) continue;
+        itoa(icons[i].column, number, 10);
+        end += strlen(strcpy(end, number));
+        *end++ = ' ';
+        itoa(icons[i].row, number, 10);
+        end += strlen(strcpy(end, number));
+        *end++ = ' ';
+        end += strlen(strcpy(end, icons[i].key));
+        *end++ = '\n';
+    }
+    int result = fs_create(ICONS_FILE, 0);
+    if (result == 0 || result == ERR_EXISTS) result = fs_write(ICONS_FILE, text, (size_t)(end - text));
+    kfree(text);
+    return result;
+}
+
+/* --------------------------------------------------------------------------
+ * Everything that needs the filesystem
+ * -------------------------------------------------------------------------- */
+static void load(rect_t area) {
+    static int loaded = 0;
+    char old[PATH_MAX] = "";
+    if (selected >= 0) strcpy(old, icons[selected].key);
+    old_count = icon_count;
+    memcpy(old_icons, icons, sizeof(icons));
+    if (!loaded) read_places();
+    if (forget_wanted) {
+        fs_delete(ICONS_FILE);
+        old_count = arranged = forget_wanted = 0;
+    }
+    find_icons();
+    if (place_icons(area) && arranged && loaded) save_wanted = 1;
+    loaded   = 1;
+    target   = -1;
+    selected = old[0] ? find_key(icons, icon_count, old) : -1;
+    if (selected < 0) renaming = 0;
+}
+
+static void rename_file(void) {
+    int index  = find_key(icons, icon_count, rename_from);
+    int result = fs_move(rename_from, rename_to);
+    if (result < 0) {
+        desktop_notice(result == ERR_EXISTS ? "This name is already in use."
+                                            : "This name is not possible.");
+    } else if (index >= 0) {
+        strcpy(icons[index].key, rename_to);                  /* it stays where it is */
+        if (arranged) save_wanted = 1;
+    }
+    rename_from[0] = '\0';
+}
+
+int icons_update(rect_t area) {
     static uint32_t seen, last;
     static int      loaded = 0;
     uint32_t now = timer_get_ticks();
-    if (loaded && (seen == fs_changes() || now - last < UPDATE_TICKS)) return 0;
+    int asked   = rename_from[0] || forget_wanted;
+    int changed = !loaded || (seen != fs_changes() && now - last >= UPDATE_TICKS);
+    if (!asked && !changed && !save_wanted) return 0;
     if (fs_try_lock() < 0) return 0;     /* later; the desktop must not wait */
-    seen   = fs_changes();
-    last   = now;
-    loaded = 1;
-    load();
+    if (rename_from[0]) rename_file();
+    if (asked || changed) {
+        seen   = fs_changes();
+        last   = now;
+        loaded = 1;
+        load(area);
+    }
+    if (save_wanted) {
+        save_wanted = 0;
+        if (write_places() < 0) desktop_notice("The places of the icons could not be saved.");
+    }
     fs_unlock();
     return 1;
 }
@@ -101,12 +264,9 @@ int icons_update(void) {
  * Drawing
  * -------------------------------------------------------------------------- */
 
-/* From top to bottom, then the next column to the left */
-static rect_t cell(rect_t area, int index) {
-    int rows = area.height / CELL_HEIGHT;
-    if (rows < 1) rows = 1;
-    return rect(area.x + area.width - (index / rows + 1) * CELL_WIDTH,
-                area.y + index % rows * CELL_HEIGHT, CELL_WIDTH, CELL_HEIGHT);
+static rect_t cell(rect_t area, const icon_t *icon) {
+    return rect(area.x + area.width - (icon->column + 1) * CELL_WIDTH,
+                area.y + icon->row * CELL_HEIGHT, CELL_WIDTH, CELL_HEIGHT);
 }
 
 static void draw_picture(const surface_t *s, kind_t kind, int x, int y) {
@@ -199,14 +359,31 @@ static void draw_label(const surface_t *s, rect_t c, const char *name, int on) {
     draw_line_of_label(s, c, 1, line, on);
 }
 
+/* The end of the new name, in one line that is as wide as the cell */
+static void draw_typed(const surface_t *s, rect_t c) {
+    char line[PATH_MAX + 1];
+    int  length = (int)strlen(typed), start = length > LINE_LENGTH - 1 ? length - LINE_LENGTH + 1 : 0;
+    strcpy(line, typed + start);
+    strcat(line, "_");
+    rect_t box = rect(c.x, c.y + 8 + PICTURE + 2, c.width, FONT_HEIGHT + 4);
+    draw_rect(s, box, COLOR_LABEL);
+    draw_border(s, box, COLOR_SELECTED);
+    draw_text(s, c.x + 4, box.y + 2, line, COLOR_SHADOW);
+}
+
 void icons_draw(const surface_t *s, rect_t area) {
-    for (int i = 0; i < APPS + file_count; i++) {
-        rect_t c = cell(area, i);
-        if (c.x < area.x) return;
-        if (rect_is_empty(rect_overlap(c, s->clip))) continue;
-        draw_picture(s, i < APPS ? apps[i].kind : kinds[i - APPS],
-                     c.x + (CELL_WIDTH - PICTURE) / 2, c.y + 8);
-        draw_label(s, c, i < APPS ? apps[i].label : files[i - APPS].name, i == selected);
+    for (int i = 0; i < icon_count; i++) {
+        rect_t c = cell(area, &icons[i]);
+        if (icons[i].column < 0 || rect_is_empty(rect_overlap(c, s->clip))) continue;
+        if (i == target) {
+            for (int k = 0; k < 2; k++) {
+                draw_border(s, rect(c.x + 22 + k, c.y + 2 + k, c.width - 44 - 2 * k,
+                                    PICTURE + 12 - 2 * k), COLOR_LABEL);
+            }
+        }
+        draw_picture(s, icons[i].kind, c.x + (CELL_WIDTH - PICTURE) / 2, c.y + 8);
+        if (i == selected && renaming) draw_typed(s, c);
+        else draw_label(s, c, icons_name(i), i == selected);
     }
 }
 
@@ -214,23 +391,112 @@ void icons_draw(const surface_t *s, rect_t area) {
  * Clicks
  * -------------------------------------------------------------------------- */
 int icons_at(rect_t area, int x, int y) {
-    for (int i = 0; i < APPS + file_count; i++) {
-        rect_t c = cell(area, i);
-        if (c.x < area.x) return -1;
+    for (int i = 0; i < icon_count; i++) {
+        rect_t c = cell(area, &icons[i]);
+        if (icons[i].column < 0) continue;
         if (rect_has(rect(c.x + 8, c.y + 4, c.width - 16, c.height - 8), x, y)) return i;
     }
     return -1;
 }
 
-void icons_select(int index) { selected = index; }
-int  icons_selected(void)    { return selected; }
-int  icons_is_file(int index) { return index >= APPS; }
+void icons_select(int index) {
+    selected = index;
+    renaming = 0;
+}
+
+int icons_selected(void) { return selected; }
+
+const char *icons_path(int index) { return index >= APPS ? icons[index].key : 0; }
+
+const char *icons_name(int index) {
+    return index < APPS ? icons[index].key : icons[index].key + sizeof(DESKTOP_DIRECTORY);
+}
 
 void icons_command(int index, int show, char *command) {
     if (index < APPS) {
         strcpy(command, apps[index].command);
         return;
     }
-    strcpy(command, show ? "files -show " DESKTOP_DIRECTORY "/" : "open " DESKTOP_DIRECTORY "/");
-    strncat(command, files[index - APPS].name, ICON_COMMAND_MAX - 1 - strlen(command));
+    strcpy(command, show ? "files -show " : "open ");
+    strcat(command, icons[index].key);
+}
+
+/* --------------------------------------------------------------------------
+ * Moving
+ * -------------------------------------------------------------------------- */
+const char *icons_directory(int index) {
+    if (index < 0) return 0;
+    if (index < APPS) return icons[index].kind == TRASH ? "/trash" : 0;
+    return icons[index].kind == FOLDER ? icons[index].key : 0;
+}
+
+void icons_set_target(int index) { target = index; }
+
+/* The cell at a point. Next to the grid, it is the nearest one. */
+static void cell_at(rect_t area, int x, int y, int *column, int *row) {
+    *column = (area.x + area.width - 1 - x) / CELL_WIDTH;
+    *row    = y < area.y ? 0 : (y - area.y) / CELL_HEIGHT;
+    if (*column >= columns(area)) *column = columns(area) - 1;
+    if (*row >= rows(area)) *row = rows(area) - 1;
+}
+
+void icons_put(rect_t area, int x, int y) {
+    int column, row;
+    if (selected < 0) return;
+    cell_at(area, x, y, &column, &row);
+    int other = icon_in(column, row, icon_count);
+    if (other == selected) return;
+    if (other >= 0) {
+        icons[other].column = icons[selected].column;
+        icons[other].row    = icons[selected].row;
+    }
+    icons[selected].column = column;
+    icons[selected].row    = row;
+    arranged = save_wanted = 1;
+}
+
+void icons_expect(rect_t area, int x, int y, const char *path) {
+    int index = find_key(icons, icon_count, path);
+    if (index >= 0) {                                         /* it is here already */
+        icons_select(index);
+        icons_put(area, x, y);
+        return;
+    }
+    strcpy(expected.key, path);
+    cell_at(area, x, y, &expected.column, &expected.row);
+    arranged = 1;
+}
+
+void icons_arrange(void) { forget_wanted = 1; }
+
+/* --------------------------------------------------------------------------
+ * Renaming
+ * -------------------------------------------------------------------------- */
+void icons_rename(void) {
+    if (selected < APPS) return;
+    renaming = 1;
+    strcpy(typed, icons_name(selected));
+}
+
+int  icons_is_renaming(void) { return renaming; }
+void icons_rename_stop(void) { renaming = 0; }
+
+void icons_rename_key(int key) {
+    size_t length = strlen(typed);
+    if (key == KEY_ESC) {
+        renaming = 0;
+    } else if (key == KEY_ENTER) {
+        renaming = 0;
+        if (!length || strcmp(typed, icons_name(selected)) == 0) return;
+        if (path_resolve(DESKTOP_DIRECTORY, typed, rename_to) < 0) {
+            desktop_notice("This name is too long.");
+            return;
+        }
+        strcpy(rename_from, icons[selected].key);             /* icons_update() does it */
+    } else if (key == KEY_BACKSPACE) {
+        if (length) typed[length - 1] = '\0';
+    } else if (key >= 32 && key < 127 && key != '/' && length < sizeof(typed) - 1) {
+        typed[length]     = (char)key;
+        typed[length + 1] = '\0';
+    }
 }

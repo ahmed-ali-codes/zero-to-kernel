@@ -90,21 +90,20 @@ static int save_text(const char *path, const char *text, int size) {
   return -1;
 }
 
-/* Copy a file to a name that is not in use yet. Returns 0 on success; prints
- * an error, leaves no half-written copy and returns -1 otherwise. */
-static int copy_file(const char *src, const char *dst) {
-  int size;
-  char *data = load_text(src, &size);
-  if (!data) return -1;
-  int result = create_file(dst);
-  if (result < 0) {
-    print_error(dst, result);
-  } else {
-    result = save_text(dst, data, size);
-    if (result < 0) delete_file(dst);
+/* Move or rename. Returns 0 on success, or prints an error and returns -1. */
+static int move(const char *src, const char *dst) {
+  size_t len = strlen(src);
+  if (strcmp(src, "/bin") == 0 || strcmp(src, "/root") == 0 || strcmp(src, "/") == 0) {
+    printf("Error: '%s' is a system directory.\n", src);
+    return -1;
   }
-  free(data);
-  return result < 0 ? -1 : 0;
+  if (strncmp(current_dir, src, len) == 0 && (current_dir[len] == '/' || !current_dir[len])) {
+    print("Error: cannot move the current directory.\n");
+    return -1;
+  }
+  int result = move_file(src, dst);
+  if (result < 0) print_error(result == ERR_NOT_FOUND ? src : dst, result);
+  return result;
 }
 
 /* --------------------------------------------------------------------------
@@ -760,7 +759,11 @@ static void cmd_cpy(const char *arg) {
   }
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dst) < 0) return;
-  if (copy_file(path_src, path_dst) < 0) return;
+  int result = copy_file(path_src, path_dst);
+  if (result < 0) {
+    print_error(result == ERR_EXISTS ? path_dst : path_src, result);
+    return;
+  }
   printf("Copied: %s -> %s\n", path_src, path_dst);
 }
 
@@ -781,8 +784,7 @@ static void cmd_mov(const char *arg) {
     printf("Error: path too long (max %d chars).\n", PATH_MAX - 1);
     return;
   }
-  if (copy_file(path_src, path_dst) < 0) return;
-  delete_file(path_src);
+  if (move(path_src, path_dst) < 0) return;
   printf("Moved: %s -> %s\n", path_src, path_dst);
 }
 
@@ -795,8 +797,7 @@ static void cmd_rename(const char *arg) {
   }
   if (resolve_path(src, path_src) < 0) return;
   if (resolve_path(dst, path_dst) < 0) return;
-  if (copy_file(path_src, path_dst) < 0) return;
-  delete_file(path_src);
+  if (move(path_src, path_dst) < 0) return;
   printf("Renamed: %s -> %s\n", path_src, path_dst);
 }
 

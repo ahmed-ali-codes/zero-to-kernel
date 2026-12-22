@@ -417,9 +417,12 @@ static rect_t icon_area(void) { return rect(0, 8, screen.width, bar().y - 8); }
 
 /* Files or an icon are being dragged: a label at the pointer */
 static int carrying = 0;
+static int copying = 0;                  /* because Ctrl is held down */
+#define COPY_LABEL "Copy: "
 
 static rect_t label_area(void) {
     int width = (int)strlen(drag_label()) * FONT_WIDTH + 16;
+    if (copying) width += (int)strlen(COPY_LABEL) * FONT_WIDTH;
     int x = mouse_x + 14;
     if (x + width > screen.width) x = screen.width - width;
     return rect(x, mouse_y + 12, width, 22);
@@ -429,7 +432,30 @@ static void draw_label(void) {
     if (!carrying) return;
     draw_rect(&screen, label_area(), COLOR_BAR);
     draw_border(&screen, label_area(), COLOR_DIM);
-    draw_text(&screen, label_area().x + 8, label_area().y + 3, drag_label(), COLOR_TEXT);
+    int x = label_area().x + 8, y = label_area().y + 3;
+    if (copying) {
+        draw_text(&screen, x, y, COPY_LABEL, COLOR_TEXT);
+        x += (int)strlen(COPY_LABEL) * FONT_WIDTH;
+    }
+    draw_text(&screen, x, y, drag_label(), COLOR_TEXT);
+}
+
+/* Ctrl may be pressed or released at any time */
+static void update_copying(void) {
+    int now = carrying && drag_paths()[0] && (keyboard_modifiers() & MOD_CTRL);
+    if (now == copying) return;
+    desktop_redraw(label_area());
+    copying = now;
+    desktop_redraw(label_area());
+}
+
+/* The user draws a frame on the background to select icons */
+static int framing = 0;
+static int frame_x, frame_y;             /* where that started */
+
+static rect_t frame(void) {
+    int x = mouse_x < frame_x ? mouse_x : frame_x, y = mouse_y < frame_y ? mouse_y : frame_y;
+    return rect(x, y, mouse_x + frame_x - 2 * x + 1, mouse_y + frame_y - 2 * y + 1);
 }
 
 static void draw_part(rect_t area) {
@@ -441,6 +467,7 @@ static void draw_part(rect_t area) {
     if (first < 0) {
         draw_background();
         icons_draw(&screen, icon_area());
+        if (framing) draw_border(&screen, frame(), COLOR_TEXT);
         first = 0;
     }
     for (int i = first; i < window_count; i++) draw_window(window_stack[i]);
@@ -569,12 +596,15 @@ static int drag_width, drag_height;      /* the size if the pointer were at 0, 0
 static int button = 0, right_button = 0;
 
 static int       last_icon = -1;         /* clicked before, for double clicks */
-static int       icon_held = 0;          /* the selected icon; not dragged yet */
-static int       icon_carried = 0;       /* `carrying` it, not files of a program */
+/* The selected icon is held, but not dragged yet: releasing the button now selects
+ * only this one, does nothing, or takes it out */
+static enum { NOT_HELD, SELECT_ONE, KEEP, TAKE_OUT } icon_held = NOT_HELD;
+static int       icon_carried = 0;       /* `carrying` icons, not files of a program */
 static int       held_x, held_y;         /* where the button went down */
 static window_t *hovered = 0;            /* the window that files are dragged over */
 static window_t *released = 0;           /* the last one that was `grabbed`, */
-static int       released_x, released_y; /* and where the button went up */
+static int       released_x, released_y; /* where the button went up, */
+static int       released_modifiers;     /* and what was held then */
 static int       drag_wanted = 0;        /* a program has called drag_request() */
 
 void desktop_drag_requested(void) {
@@ -646,7 +676,6 @@ static void show_menu(window_t *w) {
 }
 
 static void select_icon(int index) {
-    if (index == icons_selected() && !icons_is_renaming()) return;
     icons_select(index);
     desktop_redraw(icon_area());
 }
@@ -679,7 +708,7 @@ static int directory_at(int x, int y) {
     if (!is_background(x, y) || !drag_paths()[0]) return -1;
     int icon = icons_at(icon_area(), x, y);
     if (icon < 0 || !icons_directory(icon)) return -1;
-    return icon_carried && icon == icons_selected() ? -1 : icon;
+    return icon_carried && icons_is_marked(icon) ? -1 : icon;
 }
 
 /* The pointer has moved: tell the window below it, or mark the icon there */
@@ -697,7 +726,7 @@ static void hover(void) {
 }
 
 static void start_carrying(int icon) {
-    icon_held    = 0;
+    icon_held    = NOT_HELD;
     icon_carried = icon;
     carrying     = 1;
     desktop_redraw(label_area());
@@ -707,24 +736,28 @@ static void start_carrying(int icon) {
 static void stop_carrying(void) {
     if (!carrying) return;
     desktop_redraw(label_area());
-    carrying = 0;
+    carrying = copying = 0;
     hover();
 }
 
 /* Programs do the work, because they may have to wait for the disk */
-static void drop_at(int x, int y) {
+static void drop_at(int x, int y, int modifiers) {
+    int copy = (modifiers & MOD_CTRL) && drag_paths()[0];
     window_t *w = drag_paths()[0] ? program_at(x, y) : 0;
     if (w) {
         window_raise(w);
-        window_send(w, EVENT_DROP, x - w->x, y - w->y, 0, 0);
+        window_send(w, EVENT_DROP, x - w->x, y - w->y, 0, modifiers);
         return;
     }
     if (!is_background(x, y)) return;
     int icon = directory_at(x, y);
     if (icon >= 0) {
-        char command[ICON_COMMAND_MAX] = "drop ";
+        char command[ICON_COMMAND_MAX + 8];
+        strcpy(command, copy ? "drop -copy " : "drop ");
         strcat(command, icons_directory(icon));
         launch(command);
+    } else if (icon_carried && copy) {
+        launch("drop -copy " DESKTOP_DIRECTORY);
     } else if (icon_carried) {
         icons_put(icon_area(), x, y);
         desktop_redraw(icon_area());
@@ -736,11 +769,12 @@ static void drop_at(int x, int y) {
         if (length >= PATH_MAX) return;
         memcpy(first, drag_paths(), length);
         first[length] = '\0';
-        if (first[0] == '/' && path_resolve(DESKTOP_DIRECTORY, path_split(first, parent), path) == 0) {
+        if (first[0] == '/' && path_resolve(DESKTOP_DIRECTORY, path_split(first, parent), path) == 0 &&
+            !(copy && strcmp(first, path) == 0)) {            /* its copy has another name */
             icons_expect(icon_area(), x, y, path);
             desktop_redraw(icon_area());
         }
-        launch("drop " DESKTOP_DIRECTORY);
+        launch(copy ? "drop -copy " DESKTOP_DIRECTORY : "drop " DESKTOP_DIRECTORY);
     }
 }
 
@@ -751,32 +785,75 @@ static void start_wanted_drag(void) {
     if (!task) return;
     icon_carried = 0;
     if (grabbed && grabbed->owner == task) start_carrying(0);
-    else if (!button && released && released->owner == task) drop_at(released_x, released_y);
+    else if (!button && released && released->owner == task) drop_at(released_x, released_y, released_modifiers);
     released = 0;
+}
+
+/* "3 items" */
+static void describe_icons(char *text) {
+    itoa(icons_marked_count(), text, 10);
+    strcat(text, " items");
 }
 
 static void drag_icon(void) {
     int dx = mouse_x - held_x, dy = mouse_y - held_y, icon = icons_selected();
+    char label[24];
     if (dx * dx + dy * dy <= DRAG_DISTANCE * DRAG_DISTANCE) return;
-    icon_held = 0;
+    icon_held = NOT_HELD;
     last_icon = -1;                            /* this was no click */
     if (icon < 0) return;
-    if (drag_set(icons_path(icon) ? icons_path(icon) : "", icons_name(icon)) == 0) start_carrying(1);
+    describe_icons(label);
+    if (drag_set(icons_marked_paths(), icons_marked_count() > 1 ? label : icons_name(icon)) == 0) {
+        start_carrying(1);
+    }
 }
 
-static void press_icon(void) {
+static void press_icon(int modifiers) {
     static uint32_t last_time = 0;
-    int icon = icons_at(icon_area(), mouse_x, mouse_y);
-    select_icon(icon);
-    if (icon >= 0 && icon == last_icon && timer_get_ticks() - last_time < DOUBLE_TICKS) {
+    int icon = icons_at(icon_area(), mouse_x, mouse_y), ctrl = modifiers & MOD_CTRL;
+    held_x = mouse_x;
+    held_y = mouse_y;
+    if (icon < 0) {
+        if (!ctrl) select_icon(-1);
+        icons_frame_start();
+        framing   = 1;
+        frame_x   = mouse_x;
+        frame_y   = mouse_y;
+        last_icon = -1;
+        return;
+    }
+    if (ctrl) icon_held = icons_is_marked(icon) ? TAKE_OUT : KEEP;
+    else icon_held = SELECT_ONE;
+    /* Several could be dragged, so they stay selected until the button is up */
+    if (ctrl || icons_is_marked(icon)) icons_mark(icon, 1);
+    else icons_select(icon);
+    desktop_redraw(icon_area());
+
+    if (!ctrl && icon == last_icon && timer_get_ticks() - last_time < DOUBLE_TICKS) {
+        select_icon(icon);
         open_icon(0);
+        icon_held = NOT_HELD;
         icon = -1;                             /* a third click starts anew */
     }
-    icon_held = icon >= 0;
-    held_x    = mouse_x;
-    held_y    = mouse_y;
-    last_icon = icon;
+    last_icon = ctrl ? -1 : icon;
     last_time = timer_get_ticks();
+}
+
+static void release_icon(void) {
+    int icon = icons_selected();
+    if (icon >= 0 && icon_held == SELECT_ONE) select_icon(icon);
+    if (icon >= 0 && icon_held == TAKE_OUT) {
+        icons_mark(icon, 0);
+        desktop_redraw(icon_area());
+    }
+    icon_held = NOT_HELD;
+    if (framing) desktop_redraw(frame());
+    framing = 0;
+}
+
+static void change_frame(rect_t old) {
+    desktop_redraw(rect_around(old, frame()));
+    if (icons_frame(icon_area(), frame())) desktop_redraw(icon_area());
 }
 
 static void open_terminal_menu(window_t *w) {
@@ -789,8 +866,13 @@ static void open_terminal_menu(window_t *w) {
 }
 
 static void open_icon_menu(int icon) {
-    select_icon(icon);
     menu_clear(&menu);
+    if (icons_is_marked(icon) && icons_marked_count() > 1 && icons_marked_paths()[0]) {
+        menu_add(&menu, "Delete", MENU_DELETE);
+        show_menu(0);
+        return;
+    }
+    select_icon(icon);
     menu_add(&menu, "Open", MENU_OPEN);
     if (icons_path(icon)) {
         menu_add(&menu, "Show in folder", MENU_SHOW);
@@ -861,9 +943,9 @@ static void ask_first(int restart) {
     show_above_start();
 }
 
-static void delete_icon(void) {
-    const char *path = icons_selected() < 0 ? 0 : icons_path(icons_selected());
-    if (path && drag_set(path, "") == 0) launch("drop /trash");
+static void delete_icons(void) {
+    const char *paths = icons_marked_paths();
+    if (paths[0] && drag_set(paths, "") == 0) launch("drop /trash");
 }
 
 static void choose(int id) {
@@ -883,7 +965,7 @@ static void choose(int id) {
             icons_rename();
             desktop_redraw(icon_area());
             break;
-        case MENU_DELETE:     delete_icon();           break;
+        case MENU_DELETE:     delete_icons();          break;
         case MENU_RESTART:    ask_first(1);            break;
         case MENU_POWER_OFF:  ask_first(0);            break;
         case MENU_UNSAVED:    show_unsaved();          break;
@@ -976,7 +1058,7 @@ static void press(int modifiers) {
     }
     window_t *w = window_at(mouse_x, mouse_y);
     if (!w) {
-        press_icon();
+        press_icon(modifiers);
         return;
     }
     window_raise(w);
@@ -1022,15 +1104,16 @@ static void press_right(int modifiers) {
     else send_mouse(w, EVENT_RIGHT_DOWN, 0, modifiers);
 }
 
-static void release(void) {
+static void release(int modifiers) {
     if (carrying) {
         stop_carrying();
-        drop_at(mouse_x, mouse_y);
+        drop_at(mouse_x, mouse_y, modifiers);
     }
-    icon_held  = 0;
+    release_icon();
     released   = grabbed;
     released_x = mouse_x;
     released_y = mouse_y;
+    released_modifiers = modifiers;
     if (grabbed) send_mouse(grabbed, EVENT_MOUSE_UP, 0, 0);
     if (closing && rect_has(window_close_button(closing), mouse_x, mouse_y)) ask_to_close(closing);
     if (minimizing && rect_has(window_minimize_button(minimizing), mouse_x, mouse_y)) {
@@ -1044,6 +1127,7 @@ static void handle_mouse(int dx, int dy, int wheel, int buttons, int modifiers) 
     if (dx || dy) {
         desktop_redraw(pointer_area());
         if (carrying) desktop_redraw(label_area());
+        rect_t old_frame = frame();
         mouse_x = within(mouse_x + dx, screen.width);
         mouse_y = within(mouse_y + dy, screen.height);
         if (!button) sides = sides_here();
@@ -1056,6 +1140,7 @@ static void handle_mouse(int dx, int dy, int wheel, int buttons, int modifiers) 
             desktop_redraw(label_area());
             hover();
         } else if (icon_held) drag_icon();
+        else if (framing) change_frame(old_frame);
         else if (dragged) window_move(dragged, mouse_x + drag_x, mouse_y + drag_y);
         else if (resized) drag_border();
         else if (grabbed && grabbed->terminal) select_text(grabbed, 0);
@@ -1065,7 +1150,7 @@ static void handle_mouse(int dx, int dy, int wheel, int buttons, int modifiers) 
     }
     if ((buttons & MOUSE_LEFT) != button) {
         button = buttons & MOUSE_LEFT;
-        if (button) press(modifiers); else release();
+        if (button) press(modifiers); else release(modifiers);
     }
     if ((buttons & MOUSE_RIGHT) != right_button) {
         right_button = buttons & MOUSE_RIGHT;
@@ -1177,6 +1262,7 @@ void desktop_run(void) {
     while (running) {
         int input_handled = handle_input();
         if (drag_wanted) start_wanted_drag();
+        update_copying();
         collect_tasks();
         look_after_terminals();
         release_wallpaper();
@@ -1201,7 +1287,7 @@ void desktop_run(void) {
         uint32_t flags = interrupts_off();
         if (input_head == input_tail) {
             idle = !changed;
-            task_wait_until(&wake_up, idle ? now + TIMER_HZ / 4 : last_frame + FRAME_TICKS);
+            task_wait_until(&wake_up, idle ? now + TIMER_HZ / (carrying ? 20 : 4) : last_frame + FRAME_TICKS);
             idle = 0;
         }
         interrupts_restore(flags);

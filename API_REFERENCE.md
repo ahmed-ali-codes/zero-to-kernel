@@ -245,6 +245,7 @@ From [user/lib.h](user/lib.h):
 | `trash_put(path)`, `trash_restore(name, path)` | The trash, see [user/trash.h](user/trash.h) |
 | `decimal_add(a, b, out)` and others | Decimal numbers, see [user/decimal.h](user/decimal.h) |
 | `read_directory(path, &entries)` | Entries sorted by name; `free()` them |
+| `find_files(directory, text, max, &results)` | Everything below a directory with this text in its name; `free()` the results |
 | `malloc(bytes)`, `free(memory)` | Memory; `NULL` if none is left |
 | `more_memory(bytes)` | New zeroed memory that stays until the program ends |
 | `start_program(path, line)`, `wait_for(id, result)`, `kill(id)` | Other programs |
@@ -269,4 +270,4 @@ From [user/window.h](user/window.h):
 | `open_terminal(command)` | Open a terminal window that runs a command |
 | `draw_centered(...)`, `draw_button(...)` | Text in the middle of a rectangle, buttons |
 
-Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`, `EVENT_RESIZE`. The keys are in [keys.h](include/keys.h); with Ctrl, a letter comes as the small letter and `MOD_CTRL`.
+Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`, `EVENT_RESIZE`, `EVENT_RIGHT_DOWN`. Clicks also tell which of Shift, Ctrl and Alt are held. For a right-click menu, see [menu.h](include/menu.h). The keys are in [keys.h](include/keys.h); with Ctrl, a letter comes as the small letter and `MOD_CTRL`.

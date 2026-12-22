@@ -39,7 +39,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
-| Files | Copy, move, rename and delete with the mouse or keyboard, also whole folders; deleted files can be restored from the trash |
+| Files | Copy, move, rename and delete, also whole folders and several items at once; search by name; right-click menu; deleted files can be restored from the trash |
 | Calculator | Decimal numbers with 12 digits, percent, `*` and `/` before `+` and `-` |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
@@ -151,8 +151,11 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
-- In Files, Ctrl+C or Ctrl+X takes the selected file or folder and Ctrl+V puts it into the open one, also in another Files window. F2 renames. There are buttons for all of them.
-- Delete moves the selected file or folder to the trash. The button "Trash" opens it: there you can restore things or delete them for good. The trash takes disk space until you empty it. Shift+Delete deletes at once, after a question. `del` and `deld` in the terminal do not use the trash.
+- Right-click the desktop for a menu, or an item in Files for what you can do with it.
+- In Files, select several items with Ctrl+click, Shift+click or Shift+arrows, or all with Ctrl+A. Copy, cut, delete and restore then work on all of them.
+- In Files, Ctrl+F searches the open folder and everything below it for a part of a name. "Show in folder" goes to where a result is, Escape goes back.
+- In Files, Ctrl+C or Ctrl+X takes the selected items and Ctrl+V puts them into the open folder, also in another Files window. F2 renames. There are buttons for all of them.
+- Delete moves the selected items to the trash. The button "Trash" opens it: there you can restore things or delete them for good. The trash takes disk space until you empty it. Shift+Delete deletes at once, after a question. `del` and `deld` in the terminal do not use the trash.
 - In Calculator, use the buttons or the keyboard. Escape starts again, Ctrl+C copies the result and Ctrl+V pastes a number.
 - In Settings, choose the volume, your time zone and the colours. Summer time is not switched automatically.
 
@@ -285,6 +288,7 @@ deld [dir]    — delete an empty directory
 goto [dir]    — change current directory
 wdir          — print working directory
 hunt[file][w] — search word inside file
+find [name]   — search for files and directories by name
 cnt [file]    — count words, lines, and bytes
 top [file][n] — show the first n lines of a file
 btm [file][n] — show the last n lines of a file

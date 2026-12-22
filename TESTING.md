@@ -120,4 +120,7 @@ Files must still be there after `bye` and another `make run`.
 14. Draw something in Paint, undo and redo it, save it and open it in Files.
 15. In Files, delete a folder with files in it, open the trash and restore it. Delete it again and empty the trash.
 16. In Calculator, `0.1 + 0.2` must give 0.3, and `1 / 0` an error. `C` clears it.
-17. In VirtualBox: `rst` must restart and `bye` must power off.
+17. In Files, mark some files with Ctrl+click and Shift+click, cut them and paste them in another folder. Delete several at once and restore them.
+18. Search in Files with Ctrl+F. Open a result, and use "Show in folder" on another one.
+19. Right-click the desktop, a file and an empty place in Files. Use the menus with the mouse and with the arrow keys and Enter. Escape closes them.
+20. In VirtualBox: `rst` must restart and `bye` must power off.

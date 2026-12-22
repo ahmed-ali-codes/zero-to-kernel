@@ -11,6 +11,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Apps: Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator and Pictures.
 - Trash: Files moves deleted files and folders to `/trash`, where they can be restored. Folders no longer have to be empty.
 - Calculator with decimal numbers.
+- Files: select several items with Ctrl, Shift or Ctrl+A; copy, move, delete and restore them together.
+- Search by name: Ctrl+F in Files, `find` in the terminal.
+- Right-click menus on the desktop and in Files.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.
 - Any picture can be the desktop background.

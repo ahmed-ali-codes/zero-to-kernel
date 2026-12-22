@@ -1,7 +1,10 @@
 /* files [directory] — file manager in a window
  *
  * Double click or Enter opens: directories here, programs directly, and all
- * other files in Notepad. Sounds are played, pictures shown. */
+ * other files in Notepad. Sounds are played, pictures shown.
+ *
+ * Ctrl+C, Ctrl+X and Ctrl+V copy and move. The path of the file goes to the
+ * clipboard that all programs share, so this works between two windows. */
 
 #include "window.h"
 
@@ -31,17 +34,20 @@ static file_info_t *entries = NULL;
 static int          count = 0;
 static int          selected = -1;
 static int          first = 0;                /* row at the top of the list */
-static char         message[96] = "";
+static char         message[PATH_MAX + 80] = "";
 
-static enum { BROWSING, NAMING, DELETING } mode = BROWSING;
-static char         new_name[32];
+static enum { BROWSING, NAMING, RENAMING, DELETING } mode = BROWSING;
+static char         new_name[PATH_MAX];
 
-enum { UP, NEW_FOLDER, DELETE, OPEN, BUTTONS };
-static const char *const labels[BUTTONS] = {"Up", "New folder", "Delete", "Open"};
+#define CUT "cut:"                            /* before the path in the clipboard */
+
+enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, BUTTONS };
+static const char *const labels[BUTTONS] = {"Up", "New folder", "Delete", "Open",
+                                            "Copy", "Cut", "Paste", "Rename"};
 
 static rect_t button(int index) {
     int x = 8;
-    for (int i = 0; i < index; i++) x += (int)strlen(labels[i]) * FONT_WIDTH + 28;
+    for (int i = 0; i < index; i++) x += (int)strlen(labels[i]) * FONT_WIDTH + 26;
     return rect(x, 6, (int)strlen(labels[index]) * FONT_WIDTH + 20, TOOLBAR - 12);
 }
 
@@ -81,14 +87,14 @@ static void draw(void) {
     if (count == 0) draw_text(s, 32, LIST_TOP + 8, "(empty)", FAINT);
 
     rect_t status = rect(0, HEIGHT - STATUS, WIDTH, STATUS);
-    char text[128];
-    if (mode == NAMING) {
-        strcpy(text, "Name of the new folder: ");
+    char text[PATH_MAX + 80];
+    if (mode == NAMING || mode == RENAMING) {
+        strcpy(text, mode == NAMING ? "New folder: " : "New name: ");
         strcat(text, new_name);
         strcat(text, "_");
     } else if (mode == DELETING) {
         strcpy(text, "Delete \"");
-        strncat(text, entries[selected].name, 60);
+        strcat(text, entries[selected].name);
         strcat(text, "\"?  Y: yes   any other key: no");
     } else if (message[0]) {
         strcpy(text, message);
@@ -237,10 +243,105 @@ static void make_folder(void) {
     keep_in_view();
 }
 
+static void rename_selected(void) {
+    char old_path[PATH_MAX], new_path[PATH_MAX];
+    if (!new_name[0]) return;
+    int result = path_resolve(directory, entries[selected].name, old_path) < 0 ||
+                 path_resolve(directory, new_name, new_path) < 0 ? ERR_PATH_TOO_LONG
+                                                                 : move_file(old_path, new_path);
+    if (result < 0) {
+        say(new_name, result);
+        return;
+    }
+    load(new_name);
+    keep_in_view();
+}
+
+static void copy_selected(int cut) {
+    char path[PATH_MAX + sizeof(CUT)] = "";
+    const char *name = entries[selected].name;
+    if (cut) strcpy(path, CUT);
+    int result = ERR_PATH_TOO_LONG;
+    if (path_resolve(directory, name, path + strlen(path)) == 0) result = copy_text(path, strlen(path));
+    if (result < 0) {
+        say(name, result);
+        return;
+    }
+    strcpy(message, name);
+    strcat(message, cut ? ": go to a folder and paste to move it" : ": can be pasted now");
+}
+
+/* A name for a copy in the current directory: if "a.txt" exists already, the
+ * next one is "a 2.txt". `path` gets the whole path. Returns 0 or an error. */
+static int find_free_name(const char *name, char *path) {
+    const char *dot = strrchr(name, '.');
+    size_t length = dot && dot != name ? (size_t)(dot - name) : strlen(name);
+    if (path_resolve(directory, name, path) < 0) return ERR_PATH_TOO_LONG;
+    for (int number = 2; number < 1000; number++) {
+        file_info_t info;
+        char        other[PATH_MAX + 16] = "", digits[12];
+        int result = file_info(path, &info);
+        if (result < 0) return result == ERR_NOT_FOUND ? 0 : result;
+        strncat(other, name, length);
+        strcat(other, " ");
+        itoa(number, digits, 10);
+        strcat(other, digits);
+        strcat(other, name + length);
+        if (path_resolve(directory, other, path) < 0) return ERR_PATH_TOO_LONG;
+    }
+    return ERR_EXISTS;
+}
+
+static void paste(void) {
+    char *text, from[PATH_MAX], to[PATH_MAX], parent[PATH_MAX];
+    file_info_t info;
+    int length = paste_text(&text);
+    int cut    = length > 0 && strncmp(text, CUT, strlen(CUT)) == 0;
+    const char *path = length > 0 ? text + (cut ? strlen(CUT) : 0) : "";
+    int found = path[0] == '/' && path_resolve("/", path, from) == 0 && strcmp(from, "/") != 0 &&
+                file_info(from, &info) == 0;
+    if (length >= 0) free(text);
+    if (!found) {
+        strcpy(message, "Copy or cut a file or folder first");
+        return;
+    }
+
+    const char *name = path_split(from, parent);
+    int result;
+    if (cut && strcmp(parent, directory) == 0) {
+        strcpy(message, name);
+        strcat(message, ": is here already");
+        return;
+    }
+    strcpy(message, cut ? "Moving..." : "Copying...");
+    draw();
+    message[0] = '\0';
+    if (cut) {
+        result = path_resolve(directory, name, to) < 0 ? ERR_PATH_TOO_LONG : move_file(from, to);
+        if (result == 0) copy_text("", 0);        /* its old path is no use any more */
+    } else {
+        result = find_free_name(name, to);
+        if (result == 0) result = copy_file(from, to);
+    }
+    if (result < 0) {
+        say(name, result);
+        return;
+    }
+    load(path_split(to, parent));
+    keep_in_view();
+}
+
 static void press_button(int index) {
     if (index == UP) go_up();
     if (index == OPEN) open_selected();
     if (index == DELETE && selected >= 0) mode = DELETING;
+    if (index == COPY && selected >= 0) copy_selected(0);
+    if (index == CUTTING && selected >= 0) copy_selected(1);
+    if (index == PASTE) paste();
+    if (index == RENAME && selected >= 0) {
+        mode = RENAMING;
+        strcpy(new_name, entries[selected].name);
+    }
     if (index == NEW_FOLDER) {
         mode = NAMING;
         new_name[0] = '\0';
@@ -253,8 +354,10 @@ static void press_button(int index) {
 static void type_name(int key) {
     int length = strlen(new_name);
     if (key == KEY_ENTER) {
+        int renaming = mode == RENAMING;
         mode = BROWSING;
-        make_folder();
+        if (renaming) rename_selected();
+        else make_folder();
     } else if (key == KEY_ESC) {
         mode = BROWSING;
     } else if (key == KEY_BACKSPACE) {
@@ -273,7 +376,7 @@ static void select_entry(int index) {
 }
 
 static void press_key(int key) {
-    if (mode == NAMING) {
+    if (mode == NAMING || mode == RENAMING) {
         type_name(key);
         return;
     }
@@ -289,7 +392,16 @@ static void press_key(int key) {
         case KEY_PAGE_DOWN:  select_entry(selected + ROWS); break;
         case KEY_ENTER:      open_selected();               break;
         case KEY_BACKSPACE:  go_up();                       break;
+        case KEY_DELETE:     press_button(DELETE);          break;
+        case KEY_F2:         press_button(RENAME);          break;
     }
+}
+
+static void press_ctrl(int key) {
+    if (mode != BROWSING) return;
+    if (key == 'c') press_button(COPY);
+    if (key == 'x') press_button(CUTTING);
+    if (key == 'v') press_button(PASTE);
 }
 
 static void click(int x, int y) {
@@ -328,7 +440,7 @@ int main(int argc, char **argv) {
         printf("files: %s.\n", error_text(result));
         return 1;
     }
-    window_resizable(&window, 320, 200);
+    window_resizable(&window, 540, 200);
     go_to(start, NULL);
 
     for (;;) {
@@ -352,7 +464,10 @@ int main(int argc, char **argv) {
             continue;
         }
         message[0] = '\0';
-        if (event.type == EVENT_KEY && !(event.modifiers & MOD_CTRL)) press_key(event.key);
+        if (event.type == EVENT_KEY) {
+            if (event.modifiers & MOD_CTRL) press_ctrl(event.key);
+            else press_key(event.key);
+        }
         if (event.type == EVENT_MOUSE_DOWN) click(event.x, event.y);
         if (event.type == EVENT_SCROLL) scroll(event.key);
     }

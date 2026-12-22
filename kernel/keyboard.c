@@ -63,6 +63,7 @@ static const char scancode_map_upper[128] = {
 #define SCANCODE_ALT_DOWN     0x38
 #define SCANCODE_ALT_UP       0xB8
 #define SCANCODE_F4           0x3E
+#define SCANCODE_F2           0x3C
 
 /* Caps Lock */
 #define SCANCODE_CAPSLOCK     0x3A
@@ -158,6 +159,8 @@ static void keyboard_irq_handler(registers_t *regs) {
         }
     } else if (scancode == SCANCODE_F4) {
         c = KEY_F4;
+    } else if (scancode == SCANCODE_F2) {
+        c = KEY_F2;
     } else {
         /* Caps Lock only applies to letters */
         char base = scancode_map_lower[scancode];

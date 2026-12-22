@@ -9,6 +9,7 @@
 #include "../include/memory.h"
 #include "../include/string.h"
 #include "../include/timer.h"
+#include "../include/undo.h"
 
 #define CELL_WIDTH    96
 #define CELL_HEIGHT   84
@@ -233,15 +234,30 @@ static void load(rect_t area) {
     if (selected < 0) renaming = 0;
 }
 
+/* See undo.h */
+static void remember_rename(void) {
+    char text[4 * PATH_MAX + 40], parent[PATH_MAX];
+    strcpy(text, path_split(rename_from, parent));
+    strcat(text, ": renamed to ");
+    strcat(text, path_split(rename_to, parent));
+    strcat(text, "\nM");
+    strcat(text, rename_from);
+    strcat(text, "\t");
+    strcat(text, rename_to);
+    strcat(text, "\n");
+    undo_push(text, strlen(text));
+}
+
 static void rename_file(void) {
     int index  = find_key(icons, icon_count, rename_from);
     int result = fs_move(rename_from, rename_to);
     if (result < 0) {
         desktop_notice(result == ERR_EXISTS ? "This name is already in use."
                                             : "This name is not possible.");
-    } else if (index >= 0) {
-        strcpy(icons[index].key, rename_to);                  /* it stays where it is */
-        if (arranged) save_wanted = 1;
+    } else {
+        remember_rename();
+        if (index >= 0) strcpy(icons[index].key, rename_to);  /* it stays where it is */
+        if (index >= 0 && arranged) save_wanted = 1;
     }
     rename_from[0] = '\0';
 }

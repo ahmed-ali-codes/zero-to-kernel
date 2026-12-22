@@ -66,6 +66,11 @@ void window_resize(window_t *w, int width, int height, int keep_right);
 /* The front window, or NULL */
 window_t *window_front(void);
 
+/* The user has clicked the desktop: no window is active until one is raised, or
+ * until window_come_back() makes the topmost one active again */
+void window_leave(void);
+void window_come_back(void);
+
 /* The window with this point, or NULL */
 window_t *window_at(int x, int y);
 

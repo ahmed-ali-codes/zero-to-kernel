@@ -25,6 +25,7 @@
 #include "../include/settings.h"
 #include "../include/task.h"
 #include "../include/timer.h"
+#include "../include/undo.h"
 #include "../include/window.h"
 
 #define FRAME_TICKS    2                 /* at most 50 pictures per second */
@@ -408,7 +409,7 @@ static const struct {
 static menu_t    menu;
 static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL */
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
-       MENU_ARRANGE, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
+       MENU_ARRANGE, MENU_UNDO, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
        MENU_COPY, MENU_PASTE, MENU_CLOSE, MENU_RESTART, MENU_POWER_OFF, MENU_RESTART_NOW,
        MENU_POWER_OFF_NOW, MENU_UNSAVED, MENU_CLOSE_NOW, MENU_CANCEL, MENU_START };
 
@@ -937,6 +938,7 @@ static void open_menu(void) {
     menu_add(&menu, "Trash", MENU_TRASH);
     menu_add(&menu, "Settings", MENU_SETTINGS);
     menu_add(&menu, "Desktop folder", MENU_DESKTOP);
+    if (undo_count()) menu_add(&menu, "Undo", MENU_UNDO);
     menu_add(&menu, "Arrange icons", MENU_ARRANGE);
     if (wallpaper_on) menu_add(&menu, "Remove picture", MENU_NO_PICTURE);
     show_menu(0);
@@ -988,6 +990,7 @@ static void choose(int id) {
         case MENU_TRASH:      launch("files /trash");  break;
         case MENU_SETTINGS:   launch("settings");      break;
         case MENU_DESKTOP:    launch("files " DESKTOP_DIRECTORY);    break;
+        case MENU_UNDO:       launch("undo -desktop"); break;
         case MENU_ARRANGE:    icons_arrange();         break;
         case MENU_RENAME:
             icons_rename();
@@ -1049,8 +1052,18 @@ static void handle_key(char key, int modifiers) {
         desktop_redraw(icon_area());
         return;
     }
+    if (!window_front() && !(modifiers & MOD_ALT)) {
+        if ((modifiers & MOD_CTRL) && key == 'z') {
+            launch("undo -desktop");
+            return;
+        }
+        window_come_back();                    /* all other keys are for a window */
+    }
     window_t *front = window_front();
-    if (!front) return;
+    if (!front) {
+        if (key == KEY_TAB) window_come_back();
+        return;
+    }
     if (modifiers & MOD_ALT) {
         if (key == KEY_TAB) window_raise(window_stack[0]);
         if (key == KEY_F4)  ask_to_close(front);
@@ -1089,6 +1102,7 @@ static void press(int modifiers) {
     }
     window_t *w = window_at(mouse_x, mouse_y);
     if (!w) {
+        window_leave();
         press_icon(modifiers);
         return;
     }
@@ -1123,6 +1137,7 @@ static void press_right(int modifiers) {
     if (button || rect_has(bar(), mouse_x, mouse_y)) return;
     window_t *w = window_at(mouse_x, mouse_y);
     if (!w) {
+        window_leave();
         int icon = icons_at(icon_area(), mouse_x, mouse_y);
         if (icon >= 0) open_icon_menu(icon);
         else open_menu();

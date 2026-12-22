@@ -46,7 +46,10 @@ rect_t window_minimize_button(const window_t *w) {
     return r;
 }
 
+static int on_desktop = 0;               /* the user works there: no window is active */
+
 window_t *window_front(void) {
+    if (on_desktop) return 0;
     return window_count ? window_stack[window_count - 1] : 0;
 }
 
@@ -114,8 +117,22 @@ static void redraw_front(void) {
     redraw_taskbar();
 }
 
+void window_leave(void) {
+    if (on_desktop) return;
+    redraw_front();
+    on_desktop = 1;
+}
+
+void window_come_back(void) {
+    if (!on_desktop) return;
+    on_desktop = 0;
+    redraw_front();
+}
+
 void window_raise(window_t *w) {
     if (w == window_front()) return;
+    redraw_front();
+    on_desktop = 0;
     redraw_front();
     take_out(w);
     window_stack[window_count++] = w;

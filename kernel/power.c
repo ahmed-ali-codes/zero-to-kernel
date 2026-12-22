@@ -1,9 +1,10 @@
 /* ============================================================================
  * kernel/power.c — Power Control
  *
- * Purpose : Powers off or restarts the virtual machine by writing the ACPI "soft off"
- *           request to the port each supported emulator uses. A general
- *           solution would find the port by parsing the ACPI tables.
+ * Purpose : Powers off or restarts the virtual machine. Powering off writes
+ *           the ACPI "soft off" request to the port each supported emulator
+ *           uses. A general solution would find the port by parsing the ACPI
+ *           tables. The keyboard controller can restart the machine.
  * ============================================================================ */
 
 #include "../include/power.h"
@@ -14,6 +15,10 @@
 #define QEMU_SOFT_OFF        0x2000
 #define VIRTUALBOX_PM_PORT   0x4004
 #define VIRTUALBOX_SOFT_OFF  0x3400
+
+#define KEYBOARD_COMMAND     0x64      /* reads as the status */
+#define KEYBOARD_BUSY        0x02
+#define KEYBOARD_RESET_CPU   0xFE
 
 void power_off(void) {
     __asm__ volatile ("cli");
@@ -27,7 +32,13 @@ void power_off(void) {
 }
 
 void power_restart(void) {
-    /* An error with no usable interrupt table makes the CPU reset itself */
+    __asm__ volatile ("cli");
+    for (int i = 0; i < 100000 && (inb(KEYBOARD_COMMAND) & KEYBOARD_BUSY); i++) { }
+    outb(KEYBOARD_COMMAND, KEYBOARD_RESET_CPU);
+    for (int i = 0; i < 100000; i++) io_wait();
+
+    /* Still running? An error with no usable interrupt table makes the CPU
+     * reset itself. VirtualBox stops the machine instead, so this is second. */
     struct {
         uint16_t limit;
         uint32_t base;

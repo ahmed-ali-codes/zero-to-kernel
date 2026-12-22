@@ -6,6 +6,7 @@
  *           kernel starts a new one.
  * ============================================================================ */
 
+#include "complete.h"
 #include "open_path.h"
 
 #define INPUT_MAX 256
@@ -211,6 +212,127 @@ static void cursor_back(int count) {
   move_cursor(at / cols, at % cols);
 }
 
+/* Programs may leave the cursor in the middle of a line */
+static void start_of_line(void) {
+  int row, col;
+  get_cursor(&row, &col);
+  if (col != 0) print_char('\n');
+}
+
+static void print_prompt(void) {
+  start_of_line();
+  set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
+  print("minios:");
+  set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
+  print(current_dir);
+  set_color(COLOR_LIGHT_GREEN, COLOR_BLACK);
+  print("> ");
+  set_color(shell_text_color, COLOR_BLACK);
+}
+
+/* Two columns so the whole list fits on one screen */
+static const char *const command_list[][2] = {
+    {"cmds            - show this list", "cls             - clear the screen"},
+    {"ref [cmd]       - explain a command", "run [prog] [&]  - run (& = background)"},
+    {"osinfo, ver     - about MiniOS", "sysinfo         - system dashboard"},
+    {"new [file]      - create a file", "mkd [dir]       - create a directory"},
+    {"edit [file]     - open in MiniEdit", "deld [dir]      - delete empty dir"},
+    {"write [file]    - write one line", "goto [dir]      - change directory"},
+    {"see [file]      - show contents", "wdir            - show current dir"},
+    {"del [file]      - delete a file", "laf             - list files"},
+    {"cpy [src] [dst] - copy a file", "dtree           - directory tree"},
+    {"mov [src] [dir] - move into dir", "disk            - filesystem stats"},
+    {"rename [a] [b]  - rename a file", "fm              - file manager"},
+    {"look [file]     - check file exists", "hunt [file] [w] - find word in file"},
+    {"cnt [file]      - count words/lines", "top [file] [n]  - first n lines"},
+    {"notes [opts]    - new/list/view", "btm [file] [n]  - last n lines"},
+    {"todo [opts]     - add/list/done/clear", "calc [expr]     - e.g. calc 5 + 3"},
+    {"passgen [len]   - make a password", "color [name]    - text colour"},
+    {"flip, dice      - toss a coin, roll", "tasks           - running programs"},
+    {"wrt [text]      - print text", "history         - last 10 commands"},
+    {"date            - date and time", "alive           - time since boot"},
+    {"memo            - memory usage", "whoiam          - current user"},
+    {"splash          - welcome banner", "exit            - close this shell"},
+    {"play [file]     - play a WAV file", "volume [0-100]  - how loud"},
+    {"settings        - volume, colours", "pictures [file] - picture viewer"},
+    {"wallpaper [f]   - desktop picture", "paint [file]    - draw pictures"},
+    {"bye, rst        - power off, restart", "kill [id]       - stop a program"},
+    {"find [name]     - search for files", "open [name]     - open like in Files"},
+};
+
+/* The names in command_list, each with a space after it */
+static const char *command_names(void) {
+  static char names[640];
+  if (names[0]) return names;
+  for (size_t i = 0; i < 2 * sizeof(command_list) / sizeof(command_list[0]); i++) {
+    const char *p = command_list[i / 2][i % 2];
+    for (int more = 1; more; p += 2) {
+      const char *start = p;
+      while (*p >= 'a' && *p <= 'z') p++;
+      more = *p == ','; /* "bye, rst" */
+      if (strlen(names) + (size_t)(p - start) + 2 > sizeof(names)) return names;
+      strncat(names, start, (size_t)(p - start));
+      strcat(names, " ");
+    }
+  }
+  return names;
+}
+
+/* In columns, as many as fit */
+static void list_names(const completion_t *c) {
+  int rows, cols, widest = 0;
+  get_size(&rows, &cols);
+  for (int i = 0; i < c->count; i++) {
+    int width = strlen(c->names[i].name) + c->names[i].is_dir;
+    if (width > widest) widest = width;
+  }
+  int across = (cols - 1) / (widest + 2);
+  if (across < 1) across = 1;
+  int down = (c->count + across - 1) / across;
+  int shown = down < rows - 3 ? down : rows - 3; /* the line must stay in sight */
+  for (int row = 0; row < shown; row++) {
+    for (int i = row; i < c->count; i += down) {
+      const file_info_t *name = &c->names[i];
+      if (name->is_dir) set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
+      printf("%s%s", name->name, name->is_dir ? "/" : "");
+      set_color(shell_text_color, COLOR_BLACK);
+      int width = strlen(name->name) + name->is_dir;
+      for (; i + down < c->count && width < widest + 2; width++) print_char(' ');
+    }
+    print_char('\n');
+  }
+  if (shown < down) printf("... %d names in all\n", c->count);
+}
+
+/* The Tab key: complete the word before the cursor as far as that is clear. If
+ * there is nothing to add, show what is possible. Returns the new cursor. */
+static int complete_word(char *buf, size_t len, int cursor) {
+  completion_t c;
+  if (complete(buf, cursor, current_dir, command_names(), &c) < 0 || c.count == 0) {
+    return cursor;
+  }
+  int typed = cursor - c.start, added = strlen(c.text) - typed, line_len = strlen(buf);
+  /* There is a space already */
+  if (c.count == 1 && !c.names[0].is_dir && buf[cursor] == ' ') added--;
+  if (added == 0 && c.count > 1) {
+    cursor_back(cursor - line_len);
+    print_char('\n');
+    list_names(&c);
+    print_prompt();
+    print(buf);
+    cursor_back(line_len - cursor);
+  } else if (line_len + added < (int)len) {
+    for (int i = line_len; i >= cursor; i--) buf[i + added] = buf[i];
+    memcpy(buf + c.start, c.text, (size_t)(typed + added));
+    cursor_back(typed);
+    print(buf + c.start);
+    cursor += added;
+    cursor_back(line_len + added - cursor);
+  }
+  free(c.names);
+  return cursor;
+}
+
 static void shell_readline(char *buf, size_t len) {
   int line_len = 0;
   int cursor_pos = 0;
@@ -234,6 +356,9 @@ static void shell_readline(char *buf, size_t len) {
       print(buf + cursor_pos);
       print_char(' ');
       cursor_back(line_len + 1 - cursor_pos);
+    } else if (c == KEY_TAB) {
+      cursor_pos = complete_word(buf, len, cursor_pos);
+      line_len = strlen(buf);
     } else if (c == KEY_HOME) {
       cursor_back(cursor_pos);
       cursor_pos = 0;
@@ -270,57 +395,9 @@ static void shell_readline(char *buf, size_t len) {
   }
 }
 
-/* Programs may leave the cursor in the middle of a line */
-static void start_of_line(void) {
-  int row, col;
-  get_cursor(&row, &col);
-  if (col != 0) print_char('\n');
-}
-
-static void print_prompt(void) {
-  start_of_line();
-  set_color(COLOR_LIGHT_CYAN, COLOR_BLACK);
-  print("minios:");
-  set_color(COLOR_LIGHT_BLUE, COLOR_BLACK);
-  print(current_dir);
-  set_color(COLOR_LIGHT_GREEN, COLOR_BLACK);
-  print("> ");
-  set_color(shell_text_color, COLOR_BLACK);
-}
-
 /* --------------------------------------------------------------------------
  * Built-in command handlers
  * -------------------------------------------------------------------------- */
-
-/* Two columns so the whole list fits on one screen */
-static const char *const command_list[][2] = {
-    {"cmds            - show this list", "cls             - clear the screen"},
-    {"ref [cmd]       - explain a command", "run [prog] [&]  - run (& = background)"},
-    {"osinfo, ver     - about MiniOS", "sysinfo         - system dashboard"},
-    {"new [file]      - create a file", "mkd [dir]       - create a directory"},
-    {"edit [file]     - open in MiniEdit", "deld [dir]      - delete empty dir"},
-    {"write [file]    - write one line", "goto [dir]      - change directory"},
-    {"see [file]      - show contents", "wdir            - show current dir"},
-    {"del [file]      - delete a file", "laf             - list files"},
-    {"cpy [src] [dst] - copy a file", "dtree           - directory tree"},
-    {"mov [src] [dir] - move into dir", "disk            - filesystem stats"},
-    {"rename [a] [b]  - rename a file", "fm              - file manager"},
-    {"look [file]     - check file exists", "hunt [file] [w] - find word in file"},
-    {"cnt [file]      - count words/lines", "top [file] [n]  - first n lines"},
-    {"notes [opts]    - new/list/view", "btm [file] [n]  - last n lines"},
-    {"todo [opts]     - add/list/done/clear", "calc [expr]     - e.g. calc 5 + 3"},
-    {"passgen [len]   - make a password", "color [name]    - text colour"},
-    {"flip, dice      - toss a coin, roll", "tasks           - running programs"},
-    {"wrt [text]      - print text", "history         - last 10 commands"},
-    {"date            - date and time", "alive           - time since boot"},
-    {"memo            - memory usage", "whoiam          - current user"},
-    {"splash          - welcome banner", "exit            - close this shell"},
-    {"play [file]     - play a WAV file", "volume [0-100]  - how loud"},
-    {"settings        - volume, colours", "pictures [file] - picture viewer"},
-    {"wallpaper [f]   - desktop picture", "paint [file]    - draw pictures"},
-    {"bye, rst        - power off, restart", "kill [id]       - stop a program"},
-    {"find [name]     - search for files", "open [name]     - open like in Files"},
-};
 
 static void cmd_cmds(void) {
   set_color(COLOR_YELLOW, COLOR_BLACK);

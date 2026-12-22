@@ -135,6 +135,20 @@ class MiniOS:
             self.move(*to)
         self.command("mouse_button 0")
 
+    def right_click(self, x, y):
+        self.move(x, y)
+        self.command("mouse_button 2")
+        self.command("mouse_button 0")
+
+    def click_with(self, key, x, y):
+        """Click while a key is held. QEMU also waits that long after the key
+        before it sends the next one."""
+        self.move(x, y)
+        self.command("sendkey %s 600" % key)
+        self.command("mouse_button 1")
+        self.command("mouse_button 0")
+        time.sleep(1.4)
+
     def colors(self, *points):
         """Colours of some points on the screen."""
         if os.path.exists(self.picture_path):
@@ -786,6 +800,104 @@ def test_trash(vm):
     assert "full 2" not in vm.run("laf")
 
 
+def test_selection(vm):
+    """Several files at once in Files: copy, move and delete."""
+    for command in ["mkd /s", "mkd /s/box"] + ["new /s/%s.txt" % name for name in "abcdef"]:
+        vm.run(command)
+    x, y = 68, 76                                   # of the content
+    vm.type("files /s &\n")
+    vm.wait_for_color((x + 300, y - 12), BLUE)
+    time.sleep(0.3)
+
+    def row(index):
+        return x + 250, y + 70 + 20 * index         # the directory "box" is row 0
+
+    def keys(*names):
+        for name in names:
+            vm.key(name)
+            time.sleep(0.3)
+
+    # a to c with Shift, without b, into the box
+    vm.click(*row(1))
+    keys("shift-down", "shift-down")
+    vm.click_with("ctrl", *row(2))
+    vm.wait_for_color((x + 400, row(2)[1]), (0xF5, 0xF6, 0xF8))
+    vm.wait_for_color((x + 400, row(3)[1]), BLUE)
+    keys("ctrl-x")
+    vm.click(*row(0))
+    keys("ret", "ctrl-v")
+    # Copy both again, right here
+    keys("ctrl-c", "ctrl-v", "backspace")
+    # d to f go to the trash
+    vm.click(*row(2))
+    vm.click_with("shift", *row(4))
+    keys("delete", "alt-f4")
+    vm.type("\n")
+    vm.wait_for("files finished")
+    vm.type("goto /s\ndtree\ngoto /root\n")
+    text = vm.wait_for("Moved to: /root\n")
+    vm.wait_for(re.escape(PROMPT) + "$")
+    names = re.findall(r"[\w ]+\.txt", text)
+    assert [n.strip() for n in names] == ["b.txt", "a 2.txt", "a.txt", "c 2.txt", "c.txt"], text
+    text = vm.run("see /trash/.places")
+    for name in "def":
+        expect(text, "%s.txt/s/%s.txt\n" % (name, name))
+
+
+def test_search(vm):
+    """In the terminal, then in Files, where a result is opened."""
+    text = vm.run("find A.TXT")
+    expect(text, "Nothing found")
+    vm.type("goto /\nfind A.TXT\ngoto /root\n")
+    text = vm.wait_for("Moved to: /root\n")
+    vm.wait_for(re.escape(PROMPT) + "$")
+    expect(text, "  /s/box/a.txt\n")
+    assert "/trash" not in text, text
+
+    vm.run("mkd /s/box/deepest")
+    vm.type("files -search &\n")                    # the second window
+    vm.wait_for_color((68 + 28 + 300, 76 + 28 - 12), BLUE)
+    time.sleep(0.3)
+    vm.type("DEEP\n")
+    time.sleep(0.5)
+    vm.key("ret")                                   # opens the directory
+    time.sleep(0.3)
+    vm.click(68 + 28 + 100, 76 + 28 + 16)           # "New folder"
+    vm.type("found\n")
+    time.sleep(0.3)
+    vm.key("alt-f4")
+    vm.type("\n")
+    vm.wait_for("files finished")
+    vm.type("goto /s/box/deepest/found\ngoto /root\n")
+    vm.wait_for("Moved to: /s/box/deepest/found\n")
+    vm.wait_for("minios:/root> $")
+
+
+def test_right_click(vm):
+    """Open Files from the menu of the desktop, and use the one in Files."""
+    vm.right_click(800, 500)
+    vm.click(830, 536)                              # "Files", the third window
+    x, y = 68 + 56, 76 + 56
+    vm.wait_for_color((x + 300, y - 12), BLUE)
+    time.sleep(0.3)
+    vm.right_click(x + 200, y + 300)                # on nothing
+    vm.click(x + 220, y + 300 + 4 + 22 + 11)        # "New folder"
+    vm.type("clicked\n")
+    time.sleep(0.3)
+    vm.right_click(x + 200, y + 90)                 # on /clicked, after /bin
+    vm.click(x + 220, y + 90 + 4 + 4 * 22 + 11)     # "Delete"
+    time.sleep(0.5)
+    vm.key("alt-f4")
+    vm.wait_for_color((300, 36), BLUE)
+    vm.type("\n")
+    expect(vm.run("see /trash/.places"), "clicked/clicked\n")
+    # A click next to the menu only closes it
+    vm.right_click(800, 500)
+    vm.wait_for_color((805, 590), (0xFB, 0xFB, 0xFC))
+    vm.click(300, 600)
+    vm.wait_for_color((805, 590), vm.colors((700, 590))[0])
+
+
 def test_calculator(vm):
     """The results are copied into a terminal."""
     def result(keys):
@@ -883,6 +995,8 @@ PICTURE_KEPT_TESTS = [test_wallpaper_is_kept, test_power_off]
 PAINT_TESTS = [test_paint, test_power_off]
 TRASH_TESTS = [test_boot, test_trash, test_power_off]
 TRASH_IN_RAM_TESTS = [test_boot_without_disk, test_trash, test_power_off]
+SELECT_TESTS = [test_boot, test_selection, test_search, test_right_click, test_power_off]
+SELECT_IN_RAM_TESTS = [test_boot_without_disk] + SELECT_TESTS[1:]
 CALCULATOR_TESTS = [test_boot_without_disk, test_calculator, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
@@ -1016,6 +1130,12 @@ def main():
         def trash():
             return machine("trash", TRASH_TESTS, disk=new_disk(workdir, "trash.img", programs))
 
+        def select():
+            return machine("select", SELECT_TESTS, disk=new_disk(workdir, "select.img", programs))
+
+        def select_in_ram():
+            return machine("select-in-ram", SELECT_IN_RAM_TESTS)
+
         def trash_in_ram():
             return machine("trash-in-ram", TRASH_IN_RAM_TESTS)
 
@@ -1026,7 +1146,7 @@ def main():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
-                  trash, trash_in_ram, calculator, no_disk, text_mode, little_ram]
+                  trash, trash_in_ram, select, select_in_ram, calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

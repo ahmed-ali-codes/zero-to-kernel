@@ -197,6 +197,9 @@ See [clipboard.h](include/clipboard.h): the text for copy and paste.
 ### `drag_request` / `drag_read` (`drag.h`)
 See [drag.h](include/drag.h): the files that are dragged with the mouse.
 
+### `undo_push` / `undo_pop` (`undo.h`)
+See [undo.h](include/undo.h): the last changes to files, as text.
+
 ---
 
 ## 6. Tasks and Programs (`task.h`, `program.h`)
@@ -241,11 +244,14 @@ From [user/lib.h](user/lib.h):
 | `read_file(path, offset, buffer, size)` | Number of bytes read |
 | `load_file(path, &text)` | Whole file in new memory; `free()` it |
 | `write_file(path, data, size)` | Create or replace a file |
+| `append_file(path, data, size, expected)` | Add to the end. `expected` is the final size if it is known, or 0 |
+| `watch_copying(step)` | `step(kb)` is called after each piece that `copy_file()` has copied. If it returns 0, the copy stops with `ERR_STOPPED` |
 | `create_file(path)`, `make_directory(path)`, `delete_file(path)` | Create and delete |
 | `copy_file(from, to)`, `move_file(from, to)` | Files or whole directories. They never replace anything |
 | `delete_all(path)` | Delete a file, or a directory with everything in it, for good |
 | `free_name(directory, name, path)` | A path that is not in use: "a.txt", "a 2.txt", ... |
 | `trash_put(path)`, `trash_restore(name, path)` | The trash, see [user/trash.h](user/trash.h) |
+| `history_start()`, `history_finish(label)`, `history_undo(message)` | Undo for changes to files, see [user/history.h](user/history.h) |
 | `open_path(path)` | Open any file with the right program, see [user/open_path.h](user/open_path.h) |
 | `join_arguments(argc, argv, first, path)` | Put a file name with spaces together again |
 | `decimal_add(a, b, out)` and others | Decimal numbers, see [user/decimal.h](user/decimal.h) |

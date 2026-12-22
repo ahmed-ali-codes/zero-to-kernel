@@ -48,7 +48,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 49 system calls, sources in `user/`; they can open windows |
+| Programs | ELF files loaded from `/bin`, 52 system calls, sources in `user/`; they can open windows |
 | Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
@@ -88,6 +88,7 @@ MiniOS/
 │   ├── idt.c             ; Interrupt Descriptor Table + dispatchers
 │   ├── pic.c             ; 8259A PIC driver
 │   ├── timer.c           ; Programmable Interval Timer (PIT)
+│   ├── undo.c            ; The last changes to files, so that they can be undone
 │   ├── settings.c        ; Volume, time zone and colours
 │   ├── rtc.c             ; CMOS real-time clock (date and time)
 │   ├── power.c           ; Power off for QEMU and VirtualBox
@@ -159,6 +160,9 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Drag icons to any place; it is kept after a restart. "Arrange icons" in the menu of the desktop puts them back in order.
 - Rename or delete a file on the desktop with its right-click menu. Drop it on a folder or the trash to move it there.
 - Select several icons by drawing a frame around them, or with Ctrl+click. Drag them together, or delete them with the right-click menu.
+- To undo a move, copy, rename, delete or new folder, press Ctrl+Z in Files, or click the desktop background first and then press Ctrl+Z. It also works from the right-click menus and with `undo` in a terminal. The last 20 changes are kept until you restart.
+- Copying something large shows its progress. "Cancel" or Escape stops it; no half-copied file is left.
+- Closing a terminal with unsaved work in `edit` asks first.
 - Hold Ctrl while you drop files to copy them instead. In VirtualBox, use the left Ctrl key: the right one belongs to VirtualBox.
 - If a name is taken, you can replace the old file, skip it or stop. Replaced files go to the trash.
 - Right-click the desktop, an icon, a terminal, Notepad or an item in Files for a menu.
@@ -377,6 +381,7 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `counter [n]` | Counts to n, twice a second |
 | `guess` | Guess-the-number game |
 | `bigfile [file] [KB]` | Writes a large file, checks it and shows the speed |
+| `undo` | Takes back the last change made in Files or on the desktop |
 | `play [file.wav]` | Plays a WAV file (8 or 16 bits), or a short tune |
 | `volume [0-100]` | Shows or sets the volume |
 | `notepad [file]` | Text editor (window) |

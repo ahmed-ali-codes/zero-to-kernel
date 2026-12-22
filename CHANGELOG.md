@@ -21,6 +21,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Warning about unsaved work before restart and power off, also for `bye` and `rst`.
 - Hold Ctrl while dropping files to copy them. If a name is taken, MiniOS asks before it replaces anything.
 - Select several icons on the desktop with a frame or Ctrl+click; move, copy or delete them together.
+- Undo with Ctrl+Z in Files and on the desktop, or with `undo`.
+- Progress and a Cancel button while copying large files.
+- Warning before a terminal with unsaved work is closed.
 - `open` opens a file, program or directory from a terminal.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.

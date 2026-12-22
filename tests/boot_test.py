@@ -156,6 +156,16 @@ class MiniOS:
         self.command("mouse_button 0")
         time.sleep(1.4)
 
+    def copy_with_ctrl(self, start, end):
+        """Drag, and hold Ctrl while the button is released."""
+        self.move(*start)
+        self.command("mouse_button 1")
+        self.move(*end)
+        self.command("sendkey ctrl 600")
+        time.sleep(0.2)
+        self.command("mouse_button 0")
+        time.sleep(1.4)
+
     def colors(self, *points):
         """Colours of some points on the screen."""
         if os.path.exists(self.picture_path):
@@ -1092,10 +1102,8 @@ def test_icon_places_are_kept(vm):
     expect(vm.run("see /icons.txt"), "not found")
 
 
-def test_drag_between_windows(vm):
-    """From one Files window to another, to the desktop and back."""
-    for command in ("mkd /from", "mkd /to", "new /from/a.txt", "new /from/b.txt", "new /from/c.txt"):
-        vm.run(command)
+def open_two_folders(vm):
+    """/from below /to. The first file of /from is at (300, 546)."""
     vm.type("files /from &\n")
     vm.wait_for_color((500, 36), GREY)
     time.sleep(0.5)
@@ -1105,6 +1113,13 @@ def test_drag_between_windows(vm):
     time.sleep(1)                                   # at 96, 104
     vm.click(400, 92, to=(400, 34))                 # at 96, 46
     time.sleep(0.5)
+
+
+def test_drag_between_windows(vm):
+    """From one Files window to another, to the desktop and back."""
+    for command in ("mkd /from", "mkd /to", "new /from/a.txt", "new /from/b.txt", "new /from/c.txt"):
+        vm.run(command)
+    open_two_folders(vm)
 
     def drag(start, end):
         vm.click(*start, to=end)
@@ -1134,6 +1149,101 @@ def test_drag_between_windows(vm):
     vm.wait_for(re.escape(PROMPT) + "$")
     assert re.findall(r"(\w+\.txt)", text) == ["a.txt", "b.txt"], text
     expect(vm.run("see /trash/.places"), "c.txt/from/c.txt")
+
+
+def test_copy_and_replace(vm):
+    """Hold Ctrl to copy. If a name is taken, skip or replace."""
+    for command in ("mkd /from", "mkd /to", "new /from/a.txt", "new /to/a.txt",
+                    "write /from/a.txt\nnew text", "write /to/a.txt\nold text"):
+        vm.type(command + "\n")
+        time.sleep(0.4)
+    open_two_folders(vm)
+    file, window, desktop = (300, 546), (300, 300), cell(1, 4)
+    paper = (desktop[0] - 8, desktop[1] - 10)
+    empty = vm.colors(paper)[0]
+
+    vm.copy_with_ctrl(file, desktop)
+    vm.wait_for_color(paper, (0xFB, 0xFB, 0xF8))
+    for key in ("n", "y"):                          # Files asks: first skip, then replace
+        vm.click(*desktop, to=window)
+        time.sleep(0.8)
+        vm.wait_for_color(paper, (0xFB, 0xFB, 0xF8))
+        vm.key(key)
+        time.sleep(0.8)
+    vm.wait_for_color(paper, empty)
+    vm.copy_with_ctrl(file, desktop)
+    vm.copy_with_ctrl(file, desktop)                # now the desktop asks in a window
+    vm.key("ret")
+    time.sleep(0.8)
+    vm.copy_with_ctrl(file, (300, 690))             # in the same folder: gets a number
+    for _ in range(2):
+        vm.key("alt-f4")
+        time.sleep(0.4)
+    vm.type("\nls_done\n")
+    vm.wait_for("ls_done")
+    vm.wait_for(re.escape(PROMPT) + "$")
+    for name in ("/to/a.txt", "/from/a.txt", "/from/a 2.txt", "/desktop/a.txt"):
+        expect(vm.run("see " + name), "new text")
+    places = vm.run("see /trash/.places")
+    expect(places, "a.txt/to/a.txt")
+    expect(places, "/desktop/a.txt")
+    expect(vm.run("see /trash/a.txt"), "old text")
+
+
+def test_several_icons(vm):
+    """Select with a frame and with Ctrl; move and delete them together."""
+    for name in ("one", "three", "two"):            # also their order on the desktop
+        vm.run("new /desktop/%s.txt" % name)
+    white = (0xFB, 0xFB, 0xF8)
+
+    def paper(column, row):
+        return cell(column, row)[0] - 8, cell(column, row)[1] - 10
+
+    vm.wait_for_color(paper(0, 7), white)
+    empty = {row: vm.colors(paper(3, row))[0] for row in (5, 6, 7)}
+    vm.click(900, 440, to=(1010, 590))              # around the first two
+    vm.click(*cell(0, 5), to=cell(3, 6))
+    vm.wait_for_color(paper(3, 6), white)
+    vm.wait_for_color(paper(3, 7), white)
+    vm.wait_for_color(paper(0, 7), white)           # the third one stays
+    vm.click_with("ctrl", *cell(0, 7))              # add it, and take one out
+    vm.click_with("ctrl", *cell(3, 6))
+    vm.click(*cell(0, 7), to=cell(0, 4))            # two of them into the trash
+    vm.wait_for_color(paper(3, 7), empty[7])
+    vm.wait_for_color(paper(3, 6), white)
+    text = vm.run("see /trash/.places")
+    assert sorted(re.findall(r"/desktop/(\w+)", text)) == ["three", "two"], text
+
+
+def test_unsaved_work(vm):
+    """Neither the menu nor `bye` may lose it without asking."""
+    vm.open_app("Notepad")
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.5)
+    vm.type("hello")
+    vm.click(*FIRST_WINDOW)
+    expect(vm.run("bye"), "unsaved work")
+    expect(vm.run("rst"), "unsaved work")
+    vm.wait_for_color((500, 36), BLUE)
+    vm.open_app("Power off")
+    time.sleep(0.3)
+    vm.choose_start(0, 3)                           # "Show unsaved work"
+    vm.wait_for_color((500, 36), GREY)
+    vm.key("ctrl-z")                                # nothing to save any more
+    time.sleep(0.3)
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 36), BLUE)
+    vm.type("edit x.txt\n")
+    time.sleep(0.5)
+    vm.type("y")
+    vm.open_app("Terminal")
+    time.sleep(1)
+    vm.type("bye\n")
+    vm.wait_for("unsaved work")
+    vm.type("exit\n")
+    time.sleep(0.5)
+    vm.key("esc")                                   # saves and ends the editor
+    vm.wait_for(re.escape(PROMPT) + "$")
 
 
 def test_text_menus(vm):
@@ -1281,7 +1391,10 @@ PLACE_TESTS = [test_boot, test_icon_places, test_power_off]
 PLACES_KEPT_TESTS = [test_icon_places_are_kept, test_power_off]
 MOVE_TESTS = [test_boot, test_drag_between_windows, test_power_off]
 MOVE_IN_RAM_TESTS = [test_boot_without_disk] + MOVE_TESTS[1:]
-START_TESTS = [test_boot_without_disk, test_start_menu, test_power_off_in_menu]
+REPLACE_TESTS = [test_boot, test_copy_and_replace, test_power_off]
+REPLACE_IN_RAM_TESTS = [test_boot_without_disk] + REPLACE_TESTS[1:]
+SEVERAL_TESTS = [test_boot, test_several_icons, test_power_off]
+START_TESTS = [test_boot_without_disk, test_start_menu, test_unsaved_work, test_power_off_in_menu]
 ICONS_IN_RAM_TESTS = [test_boot_without_disk] + ICON_TESTS[1:]
 CALCULATOR_TESTS = [test_boot_without_disk, test_calculator, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
@@ -1442,6 +1555,15 @@ def main():
         def move_in_ram():
             return machine("move-in-ram", MOVE_IN_RAM_TESTS)
 
+        def replace():
+            return machine("replace", REPLACE_TESTS, disk=new_disk(workdir, "replace.img", programs))
+
+        def replace_in_ram():
+            return machine("replace-in-ram", REPLACE_IN_RAM_TESTS)
+
+        def several():
+            return machine("several", SEVERAL_TESTS, disk=new_disk(workdir, "several.img", programs))
+
         def start_menu():
             return machine("start-menu", START_TESTS)
 
@@ -1459,7 +1581,8 @@ def main():
 
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
-                  icons_in_ram, places, move, move_in_ram, start_menu, calculator, no_disk, text_mode, little_ram]
+                  icons_in_ram, places, move, move_in_ram, replace,
+                  replace_in_ram, several, start_menu, calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

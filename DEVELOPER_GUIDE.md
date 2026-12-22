@@ -77,7 +77,7 @@ To let the user resize the window, call `window_resizable(&w, min_width, min_hei
 
 `beep(440, 200)` plays a tone. It returns an error without a sound card, which most programs can ignore.
 
-Drawing functions are in [include/draw.h](include/draw.h). [user/clock.c](user/clock.c) is a short complete example, [user/snake.c](user/snake.c) a longer one. To put an app in the taskbar, add it to the list of launchers in `kernel/desktop.c`.
+Drawing functions are in [include/draw.h](include/draw.h). [user/clock.c](user/clock.c) is a short complete example, [user/snake.c](user/snake.c) a longer one. To put an app in the Start menu, add it to `start_items` in `kernel/desktop.c`.
 
 To add a system call: give it a number in `include/syscall.h`, handle it in `kernel/syscall.c` and add a function to `user/lib.c`. Check every address a program passes with `paging_allowed()` before using it.
 

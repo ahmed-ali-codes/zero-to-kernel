@@ -194,6 +194,9 @@ See [settings.h](include/settings.h): what the user has chosen. The current valu
 ### `clipboard_set` / `clipboard_text` (`clipboard.h`)
 See [clipboard.h](include/clipboard.h): the text for copy and paste.
 
+### `drag_request` / `drag_read` (`drag.h`)
+See [drag.h](include/drag.h): the files that are dragged with the mouse.
+
 ---
 
 ## 6. Tasks and Programs (`task.h`, `program.h`)
@@ -255,6 +258,9 @@ From [user/lib.h](user/lib.h):
 | `get_settings(&settings)`, `change_settings(&settings, save)` | Volume, time zone and colours |
 | `get_screen(&screen)`, `show_wallpaper(pixels, width, height)` | Size of the screen, picture behind the windows |
 | `copy_text(...)`, `paste_text(...)` | The clipboard |
+| `start_drag(paths, length, label)` | Files are dragged out of our window from now on. Tabs separate the paths |
+| `dropped_paths(&paths)` | What was dragged, after `EVENT_DROP`; to move it, see [user/dropped.h](user/dropped.h) |
+| `notice(text)` | A short message above the taskbar |
 | `beep(frequency, ms)`, `play(samples, frames)` | Sound; the program can go on while it is played |
 | `volume(percent)` | Set the volume; `-1` only returns it |
 | `power_off()`, `restart()` | The virtual machine |
@@ -272,4 +278,4 @@ From [user/window.h](user/window.h):
 | `open_terminal(command)` | Open a terminal window that runs a command |
 | `draw_centered(...)`, `draw_button(...)` | Text in the middle of a rectangle, buttons |
 
-Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`, `EVENT_RESIZE`, `EVENT_RIGHT_DOWN`. Clicks also tell which of Shift, Ctrl and Alt are held. For a right-click menu, see [menu.h](include/menu.h). The keys are in [keys.h](include/keys.h); with Ctrl, a letter comes as the small letter and `MOD_CTRL`.
+Events: `EVENT_KEY`, `EVENT_MOUSE_DOWN`, `EVENT_MOUSE_UP`, `EVENT_MOUSE_MOVE`, `EVENT_SCROLL`, `EVENT_CLOSE`, `EVENT_RESIZE`, `EVENT_RIGHT_DOWN`, `EVENT_DRAG` (files are held over the window; -1, -1 when they leave) and `EVENT_DROP`. Clicks also tell which of Shift, Ctrl and Alt are held. For a right-click menu, see [menu.h](include/menu.h). The keys are in [keys.h](include/keys.h); with Ctrl, a letter comes as the small letter and `MOD_CTRL`.

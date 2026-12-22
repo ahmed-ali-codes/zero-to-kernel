@@ -15,7 +15,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Search by name: Ctrl+F in Files, `find` in the terminal.
 - Right-click menus on the desktop and its icons and in Files, terminals and Notepad.
 - Icons on the desktop for apps and for everything in `/desktop`.
-- Files: drag items into a folder, a level up or to the trash.
+- Files: drag items into a folder, a level up, to the trash, to another window or to the desktop.
+- Icons can be moved, renamed and deleted on the desktop. Their places are kept in `/icons.txt`.
+- Start menu with all apps, restart and power off; the Windows key opens it.
 - `open` opens a file, program or directory from a terminal.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.

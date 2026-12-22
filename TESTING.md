@@ -105,7 +105,7 @@ Files must still be there after `bye` and another `make run`.
 ## 7. Desktop
 
 1. Drag the terminal by its title bar, also partly off the screen and back. Nothing may be left behind.
-2. Open all apps from the taskbar. Alt+Tab switches between them, Alt+F4 closes the front one.
+2. Open all apps from the Start menu, also with the Windows key. Alt+Tab switches between them, Alt+F4 closes the front one.
 3. The clock shows the same time as `date`.
 4. In Files, make a folder, open it, go back up, and delete it. Copy a folder into another one, rename it and move it back out. Double-click a text file: it opens in Notepad.
 5. Run `crash window`. Its window must disappear and the desktop must keep working.
@@ -126,4 +126,6 @@ Files must still be there after `bye` and another `make run`.
 20. Double-click icons on the desktop. Save a file in `/desktop`: its icon must appear. Right-click it and choose "Show in folder".
 21. In Files, drag one and then several items onto a folder, "Up" and "Trash". Press Escape while dragging: nothing may move.
 22. In a terminal and in Notepad, copy and paste with the right-click menus.
-23. In VirtualBox: `rst` must restart and `bye` must power off.
+23. Open two Files windows and drag files from one to the other, to the desktop, to a folder there and back.
+24. Move icons, restart, and check that they are still there. Rename and delete a file with its menu. "Arrange icons" must put them in order.
+25. In VirtualBox: `rst` must restart and `bye` must power off.

@@ -1484,6 +1484,29 @@ def test_lines(vm):
     expect(vm.run("see lines.txt"), "\n\n\n<4>" + "\n" * 7 + "<11>\n\n<99>end")
 
 
+def test_word_wrap(vm):
+    """Long lines in Notepad are divided between words."""
+    vm.run("new wrap.txt")
+    vm.type("run notepad wrap.txt &\n")
+    vm.wait_for_color((500, 36), GREY)
+    vm.type("seven77 " * 14)
+    vm.key("ctrl-g")
+    vm.type("1\n")
+    vm.key("down")
+    vm.type("a")                                    # at the start of the second row
+    vm.key("end")
+    vm.type("b")
+    vm.key("up")
+    vm.key("end")
+    vm.type("c")                                    # the space stays behind it
+    vm.key("ctrl-s")
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 30), BLUE)
+    text = vm.run("see wrap.txt")
+    assert re.search(r"(seven77 ){7,8}seven77c aseven77 (seven77 )*b?", text), text
+    expect(text, " b")
+
+
 def test_search_history(vm):
     """Ctrl+R finds old commands by a part of them."""
     vm.run("wrt first apple")
@@ -1823,7 +1846,7 @@ UNDO_TESTS = [test_boot, test_undo, test_power_off]
 UNDO_IN_RAM_TESTS = [test_boot_without_disk] + UNDO_TESTS[1:]
 FIND_TESTS = [test_find, test_properties, test_wrapping, test_replace, test_icon_properties,
               test_power_off]
-LINES_TESTS = [test_boot, test_lines, test_search_history, test_screenshot, test_power_off,
+LINES_TESTS = [test_boot, test_lines, test_word_wrap, test_search_history, test_screenshot, test_power_off,
                test_screenshot_on_linux]
 HISTORY_KEPT_TESTS = [test_history_is_kept, test_power_off]
 SORTING_TESTS = [test_boot, test_sorting, test_tab_key, test_power_off]

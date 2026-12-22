@@ -204,7 +204,7 @@ static void load(void) {
 }
 
 /* Find the pictures around `name`. It counts as one whatever it is called. */
-static int find_files(const char *name) {
+static int find_pictures(const char *name) {
     int all = read_directory(".", &files);
     if (all < 0) return all;
     for (int i = 0; i < all; i++) {
@@ -320,7 +320,7 @@ int main(int argc, char **argv) {
     } else {
         name = path;
     }
-    if (result >= 0) result = find_files(name);
+    if (result >= 0) result = find_pictures(name);
     if (result < 0) {
         printf("pictures: %s.\n", error_text(result));
         return 1;

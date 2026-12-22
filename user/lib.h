@@ -73,6 +73,11 @@ int      delete_all(const char *path);               /* also a directory that is
 int      free_name(const char *directory, const char *name, char *path);
                                    /* `path` becomes the path for a new file: if there
                                       is an "a.txt" already, that of "a 2.txt" */
+int      find_files(const char *directory, const char *text, int max, file_info_t **results);
+                                   /* everything below it with `text` in its name; upper and
+                                      lower case are the same. The names of the results are
+                                      whole paths. Leaves out the trash. free() them. Returns
+                                      how many, at most `max` */
 int      same_path(const char *a, const char *b);
 int      is_inside(const char *path, const char *directory);
 int      move_file(const char *from, const char *to);   /* also renames; directories, too */

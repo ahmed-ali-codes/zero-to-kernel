@@ -452,6 +452,51 @@ static int copy_directory(const char *from, const char *to) {
     return result;
 }
 
+/* Is `text` somewhere in `name`? */
+static int has_text(const char *name, const char *text) {
+    for (; *name; name++) {
+        if (starts_with(name, text)) return 1;
+    }
+    return 0;
+}
+
+typedef struct {
+    const char  *text;
+    file_info_t *results;
+    int          count, max;
+} search_t;
+
+static int search(search_t *s, const char *directory) {
+    file_info_t *entries;
+    int count = read_directory(directory, &entries);
+    if (count < 0) return count;
+    int result = 0;
+    for (int i = 0; i < count && s->count < s->max && result == 0; i++) {
+        char path[PATH_MAX];
+        if (path_resolve(directory, entries[i].name, path) < 0) continue;
+        if (same_path(path, "/trash")) continue;
+        if (has_text(entries[i].name, s->text)) {
+            s->results[s->count] = entries[i];
+            strcpy(s->results[s->count++].name, path);
+        }
+        if (entries[i].is_dir) result = search(s, path);
+    }
+    free(entries);
+    return result;
+}
+
+int find_files(const char *directory, const char *text, int max, file_info_t **results) {
+    search_t s = {text, malloc((size_t)max * sizeof(file_info_t)), 0, max};
+    if (!s.results) return ERR_NO_MEMORY;
+    int result = search(&s, directory);
+    if (result < 0) {
+        free(s.results);
+        return result;
+    }
+    *results = s.results;
+    return s.count;
+}
+
 int copy_file(const char *from, const char *to) {
     if (!is_directory(from)) return copy_one(from, to);
     return is_inside(to, from) ? ERR_INTO_ITSELF : copy_directory(from, to);

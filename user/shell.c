@@ -16,6 +16,7 @@ static char text_buf[TEXT_MAX];
 
 /* History tracking */
 #define HISTORY_MAX 10
+#define FIND_MAX 200
 static char shell_history[HISTORY_MAX][INPUT_MAX];
 static int history_count = 0;
 static int total_commands_run = 0;
@@ -318,6 +319,7 @@ static const char *const command_list[][2] = {
     {"settings        - volume, colours", "pictures [file] - picture viewer"},
     {"wallpaper [f]   - desktop picture", "paint [file]    - draw pictures"},
     {"bye, rst        - power off, restart", "kill [id]       - stop a program"},
+    {"find [name]     - search for files", ""},
 };
 
 static void cmd_cmds(void) {
@@ -976,6 +978,24 @@ static void cmd_disk(void) {
          info.storage, info.disk_kb, info.disk_free_kb, count_below("/"));
 }
 
+/* Files and directories below the current one with this text in their name */
+static void cmd_find(const char *arg) {
+  file_info_t *found;
+  if (!arg || *arg == '\0') {
+    print("Usage: find [part of a name]\n");
+    return;
+  }
+  int count = find_files(current_dir, arg, FIND_MAX, &found);
+  if (count < 0) {
+    print_error(current_dir, count);
+    return;
+  }
+  for (int i = 0; i < count; i++) printf("  %s%s\n", found[i].name, found[i].is_dir ? "/" : "");
+  if (count == 0) print("Nothing found.\n");
+  if (count == FIND_MAX) printf("Only the first %d are shown.\n", FIND_MAX);
+  free(found);
+}
+
 static void cmd_hunt(const char *arg) {
   char file[INPUT_MAX], word[INPUT_MAX], path[PATH_MAX];
   if (split_two(arg, file, word) < 0) {
@@ -1197,6 +1217,8 @@ static void cmd_ref(const char *arg) {
     print("  disk -- Filesystem stats\n  Example: disk\n");
   } else if (strcmp(arg, "hunt") == 0) {
     print("  hunt [file] [word] -- Search in file\n  Example: hunt notes.txt meeting\n");
+  } else if (strcmp(arg, "find") == 0) {
+    print("  find [name] -- Search for files here and in all folders below\n  Example: find .txt\n");
   } else if (strcmp(arg, "cnt") == 0) {
     print("  cnt [file] -- Count words/lines\n  Example: cnt notes.txt\n");
   } else if (strcmp(arg, "top") == 0) {
@@ -1324,6 +1346,7 @@ static int run_line(const char *line) {
   else if (strcmp(cmd, "bye") == 0) cmd_bye();
   else if (strcmp(cmd, "disk") == 0) cmd_disk();
   else if (strcmp(cmd, "hunt") == 0) cmd_hunt(arg);
+  else if (strcmp(cmd, "find") == 0) cmd_find(arg);
   else if (strcmp(cmd, "cnt") == 0) cmd_cnt(arg);
   else if (strcmp(cmd, "top") == 0) cmd_top(arg);
   else if (strcmp(cmd, "btm") == 0) cmd_btm(arg);

@@ -686,9 +686,23 @@ static void draw_numbers(const surface_t *s, int top, int shown) {
     }
 }
 
+/* Add what fits into the bottom line */
+static void add_hints(char *shown, const char *const *hints, int count) {
+    int room = (window.surface.width - 20) / FONT_WIDTH;
+    for (int i = 0; i < count; i++) {
+        if ((int)(strlen(shown) + strlen(hints[i])) + 2 > room) return;
+        strcat(shown, "  ");
+        strcat(shown, hints[i]);
+    }
+}
+
 static void draw_status(const surface_t *s) {
     rect_t line = rect(0, s->height - STATUS, s->width, STATUS);
     char   shown[PATH_MAX + 128] = "", number[12];
+    static const char *const finding[] = {"Enter: next", "Up: previous", "Esc: done"};
+    static const char *const replace_first[] = {"Enter: type the new text", "Esc: done"};
+    static const char *const replace_hints[] = {"Enter: replace", "Down: skip", "Ctrl+A: all",
+                                                "Esc: done"};
     if (mode == NAMING) {
         strcat(shown, next_action == OPEN ? "Open file: " : "Save as: ");
         strcat(shown, typed);
@@ -703,9 +717,10 @@ static void draw_status(const surface_t *s) {
             strcat(shown, " of ");
             itoa(found_count, number, 10);
             strcat(shown, number);
-            strcat(shown, mode == REPLACING ? "   Enter: replace  Down: skip  Ctrl+A: all  Esc: done"
-                          : replacing ? "   Enter: type the new text  Esc: done"
-                          : "   Enter: next  Up: previous  Esc: done");
+            strcat(shown, " ");
+            if (mode == REPLACING) add_hints(shown, replace_hints, 4);
+            else if (replacing)    add_hints(shown, replace_first, 2);
+            else                   add_hints(shown, finding, 3);
         } else if (needle[0]) {
             strcat(shown, "Not found");
         }

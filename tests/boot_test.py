@@ -1318,6 +1318,79 @@ def test_undo(vm):
     expect(vm.run("redo"), "Nothing to redo")
 
 
+def test_sorting(vm):
+    """Click the headings in Files; copy the first file each time to see the order."""
+    for command in ("mkd /s", "mkd /s/box", "mkd /to", "bigfile /s/Middle.bin 30",
+                    "bigfile /s/zebra.bin 90", "new /s/apple.txt"):
+        vm.type(command + "\n")
+        time.sleep(2.1)                             # the time is kept in steps of 2 seconds
+    vm.type("files /s &\n")
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.5)
+    name, date, size = (200, 146), (440, 146), (640, 146)
+    order = []
+    for clicks in ([], [name], [size], [size], [date], [date], [name]):
+        for heading in clicks:
+            vm.click(*heading)
+            time.sleep(0.3)
+        vm.click(300, 186)                          # the first one after the directory
+        vm.key("ctrl-c")
+        time.sleep(0.3)
+        vm.click(300, 700)                          # into the terminal
+        vm.click(372, 752)
+        time.sleep(0.3)
+        vm.type("wrt ")
+        vm.key("ctrl-v")
+        vm.type("\n")
+        order.append(re.search(r"/s/(\w+)\.\w+\n(?!.*wrt)", vm.wait_for(r"wrt /s/\S+\n")).group(1))
+        vm.click(498, 752)                          # back to Files
+        time.sleep(0.3)
+    assert order == ["apple", "zebra", "zebra", "apple", "apple", "Middle", "apple"], order
+    vm.key("alt-f4")
+    time.sleep(0.4)
+    vm.type("\n")
+
+
+def test_tab_key(vm):
+    """Complete commands, programs and names, also with spaces and in the middle."""
+    for command in ("mkd /t", "mkd /t/box", "new /t/box/deep.txt", "new /t/My long name.txt",
+                    "new /t/My longer one.txt", "write /t/box/deep.txt\nfound it", "goto /t"):
+        vm.type(command + "\n")
+        time.sleep(0.4)
+    vm.wait_for("Moved to: /t")
+
+    def line(*parts):
+        for part in parts:
+            if part in ("tab", "left", "home"):
+                vm.key(part)
+                time.sleep(0.4)
+            else:
+                vm.type(part)
+
+    line("osi", "tab", "\n")                        # a command
+    vm.wait_for("Built by|Version|MiniOS v1.0")
+    line("hel", "tab", "you\n")                     # a program
+    vm.wait_for("Hello you from program")
+    line("see b", "tab", "d", "tab", "\n")          # box/, then deep.txt
+    vm.wait_for("found it")
+    line("see /b", "tab", "\n")                      # not Big_Text_From_Linux.txt
+    vm.wait_for("/bin.*is a directory")
+    line("look MY", "tab", "tab")                   # "My long", then both names
+    vm.wait_for(r"My long name.txt +My longer one.txt")
+    line("er", "tab", "\n")
+    vm.wait_for("Found: /t/My longer one.txt")
+    line("see /t/box/de x", "left", "left", "tab", "home", "\n")
+    vm.wait_for("deep.txt x")
+    line("cpy box/deep.txt copy", "tab", ".txt\n")  # nothing fits: nothing happens
+    time.sleep(0.4)
+    line("goto ", "tab", "\n")                      # there is only one directory
+    vm.wait_for("Moved to: /t/box")
+    line("see ../cop", "tab", "\n")
+    vm.wait_for("found it")
+    vm.type("goto /root\n")
+    vm.wait_for(re.escape(PROMPT) + "$")
+
+
 def test_copy_progress(vm):
     """On a slow disk: cancel one copy, and let one finish."""
     vm.type("bigfile /desktop/big.bin 5000\n")
@@ -1498,6 +1571,8 @@ REPLACE_TESTS = [test_boot, test_copy_and_replace, test_power_off]
 REPLACE_IN_RAM_TESTS = [test_boot_without_disk] + REPLACE_TESTS[1:]
 UNDO_TESTS = [test_boot, test_undo, test_power_off]
 UNDO_IN_RAM_TESTS = [test_boot_without_disk] + UNDO_TESTS[1:]
+SORTING_TESTS = [test_boot, test_sorting, test_tab_key, test_power_off]
+SORTING_IN_RAM_TESTS = [test_boot_without_disk] + SORTING_TESTS[1:]
 PROGRESS_TESTS = [test_boot, test_copy_progress, test_power_off]
 SEVERAL_TESTS = [test_boot, test_several_icons, test_power_off]
 START_TESTS = [test_boot_without_disk, test_start_menu, test_unsaved_work, test_power_off_in_menu]
@@ -1673,6 +1748,12 @@ def main():
         def undo_in_ram():
             return machine("undo-in-ram", UNDO_IN_RAM_TESTS)
 
+        def sorting():
+            return machine("sorting", SORTING_TESTS, disk=new_disk(workdir, "sorting.img", programs))
+
+        def sorting_in_ram():
+            return machine("sorting-in-ram", SORTING_IN_RAM_TESTS)
+
         def progress():
             return machine("progress", PROGRESS_TESTS, disk_speed=4000000,
                            disk=new_disk(workdir, "progress.img", programs))
@@ -1698,7 +1779,7 @@ def main():
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
                   icons_in_ram, places, move, move_in_ram, replace,
-                  replace_in_ram, undo, undo_in_ram, progress, several, start_menu,
+                  replace_in_ram, undo, undo_in_ram, sorting, sorting_in_ram, progress, several, start_menu,
                   calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))

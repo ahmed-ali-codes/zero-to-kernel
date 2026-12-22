@@ -532,6 +532,7 @@ void terminal_key(terminal_t *t, char key, int modifiers) {
         if (key == 'c' && t->selected) terminal_copy(t);
         else if (key == 'c') interrupt(t);
         if (key == 'v') terminal_paste(t);
+        if (key == 'r') add_key(t, KEY_SEARCH);
         return;
     }
     if (key == KEY_PAGE_UP)                    terminal_scroll(t, SCROLL_PAGE);

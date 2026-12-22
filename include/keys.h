@@ -25,6 +25,7 @@
 #define KEY_ESC          0x1B
 #define KEY_RESIZE       0x1C      /* not a key: the terminal has another size */
 #define KEY_PRINT        0x1D      /* Print Screen; only for the desktop */
+#define KEY_SEARCH       0x1E      /* Ctrl+R in a terminal */
 #define KEY_DELETE       0x7F
 
 /* Keys held down at the same time */

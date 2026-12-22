@@ -336,6 +336,72 @@ static int complete_word(char *buf, size_t len, int cursor) {
   return cursor;
 }
 
+/* Put another text where `length` characters are, with the cursor at `cursor` */
+static void show_instead(int length, int cursor, const char *text) {
+  char blank[INPUT_MAX + 80];
+  memset(blank, ' ', sizeof(blank));
+  cursor_back(cursor);
+  write(blank, (size_t)length);
+  cursor_back(length);
+  print(text);
+}
+
+static char small(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+static int has_word(const char *line, const char *word) {
+  for (; *line; line++) {
+    int i = 0;
+    while (word[i] && small(line[i]) == small(word[i])) i++;
+    if (!word[i]) return 1;
+  }
+  return 0;
+}
+
+/* The newest command before number `from` that has the word in it, or -1. The same
+ * command as number `not` does not count (-1 = all do). */
+static int find_command(const char *word, int from, int not) {
+  for (int i = from - 1; word[0] && i >= 0; i--) {
+    if (not >= 0 && strcmp(shell_history[i], shell_history[not]) == 0) continue;
+    if (has_word(shell_history[i], word)) return i;
+  }
+  return -1;
+}
+
+/* Ctrl+R. Puts the command that was found into `buf`; Escape leaves it as it was. The
+ * cursor is at the end then. Returns the key that ended the search, or 0. */
+static int search_history(char *buf, int cursor) {
+  char word[40] = "", view[INPUT_MAX + 80];
+  int  length = strlen(buf), found = -1;
+
+  while (1) {
+    strcpy(view, "[search: ");
+    strcat(view, word);
+    strcat(view, "] ");
+    strcat(view, found >= 0 ? shell_history[found] : word[0] ? "not found" : "");
+    show_instead(length, cursor, view);
+    length = cursor = strlen(view);
+
+    int c = read_key(), size = strlen(word);
+    if (c < 0) exit(1);
+    if (c == KEY_SEARCH) {
+      int older = found >= 0 ? find_command(word, found, found) : -1;
+      if (older >= 0) found = older;
+    } else if (c == KEY_BACKSPACE) {
+      if (size) word[size - 1] = '\0';
+      found = find_command(word, history_count, -1);
+    } else if (c >= 32 && c < 127) {
+      if (size == sizeof(word) - 1) continue;
+      word[size] = (char)c;
+      word[size + 1] = '\0';
+      found = find_command(word, found >= 0 ? found + 1 : history_count, -1);
+    } else {
+      if (c != KEY_ESC && found >= 0) strcpy(buf, shell_history[found]);
+      show_instead(length, cursor, buf);
+      return c == KEY_ESC || (c == KEY_ENTER && found < 0) ? 0 : c;
+    }
+  }
+}
+
 static void shell_readline(char *buf, size_t len) {
   int line_len = 0;
   int cursor_pos = 0;
@@ -346,6 +412,11 @@ static void shell_readline(char *buf, size_t len) {
   while (1) {
     int c = read_key();
     if (c < 0) exit(1); /* no keyboard: started in the background */
+    if (c == KEY_SEARCH) {
+      c = search_history(buf, cursor_pos);
+      line_len = cursor_pos = strlen(buf);
+      history_idx = history_count;
+    }
 
     if (c == KEY_ENTER) {
       print(buf + cursor_pos);

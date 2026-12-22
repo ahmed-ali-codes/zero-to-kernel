@@ -16,7 +16,10 @@ static char input_buf[INPUT_MAX];
 static char text_buf[TEXT_MAX];
 
 /* History tracking */
-#define HISTORY_MAX 10
+#define HISTORY_MAX 50
+#define HISTORY_SHOWN 20
+#define HISTORY_FILE "/history.txt"
+#define HISTORY_FILE_MAX 8192 /* a new shell shortens the file if it is longer */
 #define FIND_MAX 200
 static char shell_history[HISTORY_MAX][INPUT_MAX];
 static int history_count = 0;
@@ -249,7 +252,7 @@ static const char *const command_list[][2] = {
     {"todo [opts]     - add/list/done/clear", "calc [expr]     - e.g. calc 5 + 3"},
     {"passgen [len]   - make a password", "color [name]    - text colour"},
     {"flip, dice      - toss a coin, roll", "tasks           - running programs"},
-    {"wrt [text]      - print text", "history         - last 10 commands"},
+    {"wrt [text]      - print text", "history         - last commands"},
     {"date            - date and time", "alive           - time since boot"},
     {"memo            - memory usage", "whoiam          - current user"},
     {"splash          - welcome banner", "exit            - close this shell"},
@@ -591,9 +594,16 @@ static void cmd_color(const char *arg) {
   print("\nColor changed.\n");
 }
 
-static void cmd_show_history(void) {
+static void cmd_history(const char *arg) {
+  if (strcmp(arg, "clear") == 0) {
+    int result = delete_file(HISTORY_FILE);
+    history_count = 0;
+    if (result < 0 && result != ERR_NOT_FOUND) print_error(HISTORY_FILE, result);
+    else print("\nHistory cleared.\n");
+    return;
+  }
   print("\nCommand History:\n");
-  for (int i = 0; i < history_count; i++) {
+  for (int i = history_count > HISTORY_SHOWN ? history_count - HISTORY_SHOWN : 0; i < history_count; i++) {
     printf("  [%d] %s\n", i + 1, shell_history[i]);
   }
 }
@@ -1388,6 +1398,47 @@ static void add_to_history(const char *line) {
   }
 }
 
+/* All shells add to the same file, and each reads it when it starts. Nobody has to
+ * know if that fails, e.g. because the disk is full. */
+static void save_to_history(const char *line) {
+  char   text[INPUT_MAX + 1];
+  size_t length = strlen(line);
+  memcpy(text, line, length);
+  text[length] = '\n';
+  if (append_file(HISTORY_FILE, text, length + 1, 0) == ERR_NOT_FOUND)
+    write_file(HISTORY_FILE, text, length + 1);
+}
+
+static void load_history(void) {
+  char *text;
+  int   size = load_file(HISTORY_FILE, &text), length = 0;
+  if (size < 0) return;
+  char line[INPUT_MAX];
+  for (int i = 0; i <= size; i++) {
+    char c = i < size ? text[i] : '\n';
+    if (c == '\n') {
+      line[length] = '\0';
+      if (length) add_to_history(line);
+      length = 0;
+    } else if (c >= 32 && c < 127 && length < INPUT_MAX - 1) {
+      line[length++] = c;
+    }
+  }
+  free(text);
+  if (size <= HISTORY_FILE_MAX) return;
+  text = malloc(sizeof(shell_history));
+  if (!text) return;
+  length = 0;
+  for (int i = 0; i < history_count; i++) {
+    int more = strlen(shell_history[i]);
+    memcpy(text + length, shell_history[i], (size_t)more);
+    length += more;
+    text[length++] = '\n';
+  }
+  write_file(HISTORY_FILE, text, (size_t)length);
+  free(text);
+}
+
 /* Returns 1 if the shell should end */
 static int run_line(const char *line) {
   add_to_history(line);
@@ -1422,7 +1473,7 @@ static int run_line(const char *line) {
   else if (strcmp(cmd, "alive") == 0 || strcmp(cmd, "uptime") == 0) cmd_alive();
   else if (strcmp(cmd, "calc") == 0) cmd_calc(arg);
   else if (strcmp(cmd, "color") == 0) cmd_color(arg);
-  else if (strcmp(cmd, "history") == 0) cmd_show_history();
+  else if (strcmp(cmd, "history") == 0) cmd_history(arg);
   else if (strcmp(cmd, "todo") == 0) cmd_todo(arg);
   else if (strcmp(cmd, "passgen") == 0) cmd_passgen(arg);
   else if (strcmp(cmd, "notes") == 0) cmd_notes(arg);
@@ -1476,6 +1527,7 @@ static const char *trim(char *line) {
 int main(int argc, char **argv) {
   set_color(shell_text_color, COLOR_BLACK);
   input_buf[0] = '\0';
+  load_history();
   for (int i = 1; i < argc && strlen(input_buf) + strlen(argv[i]) + 2 < INPUT_MAX; i++) {
     if (i > 1) strcat(input_buf, " ");
     strcat(input_buf, argv[i]);
@@ -1492,6 +1544,8 @@ int main(int argc, char **argv) {
     shell_readline(input_buf, INPUT_MAX);
     clean_up();
     const char *line = trim(input_buf);
-    if (*line && run_line(line)) return 0;
+    if (!*line) continue;
+    if (strcmp(line, "history clear") != 0) save_to_history(line);
+    if (run_line(line)) return 0;
   }
 }

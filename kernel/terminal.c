@@ -32,8 +32,31 @@ static terminal_t *own(void) {
 /* --------------------------------------------------------------------------
  * Serial port
  * -------------------------------------------------------------------------- */
+#define SERIAL_READY 0x20                         /* everything has been sent */
+#define SERIAL_FIFO  16                           /* bytes that fit into it at once */
+
+static void serial_put(uint8_t byte) {
+    static int room = -1;
+    if (room < 0) {
+        outb(SERIAL_PORT + 1, 0);                 /* no interrupts */
+        outb(SERIAL_PORT + 3, 0x80);              /* 115200 baud */
+        outb(SERIAL_PORT, 1);
+        outb(SERIAL_PORT + 1, 0);
+        outb(SERIAL_PORT + 3, 0x03);              /* 8 bits, no parity, 1 stop bit */
+        outb(SERIAL_PORT + 2, 0x07);              /* use the FIFO, start empty */
+        room = 0;
+    }
+    if (room == 0) {
+        /* Without a port, this reads 0xFF. Never wait forever. */
+        for (int i = 0; i < 100000 && !(inb(SERIAL_PORT + 5) & SERIAL_READY); i++) { }
+        room = SERIAL_FIFO;
+    }
+    outb(SERIAL_PORT, byte);
+    room--;
+}
+
 static void serial_print(const char *text) {
-    while (*text) outb(SERIAL_PORT, (uint8_t)*text++);
+    while (*text) serial_put((uint8_t)*text++);
 }
 
 /* The box characters have other codes outside of MiniOS */
@@ -45,7 +68,7 @@ static void serial_char(char c) {
         case 192:  serial_print("\xE2\x94\x94"); break;   /* └ */
         case 195:  serial_print("\xE2\x94\x9C"); break;   /* ├ */
         case 196:  serial_print("\xE2\x94\x80"); break;   /* ─ */
-        default:   outb(SERIAL_PORT, (uint8_t)c); break;
+        default:   serial_put((uint8_t)c); break;
     }
 }
 

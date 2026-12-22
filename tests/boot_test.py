@@ -898,8 +898,8 @@ def test_right_click(vm):
     x, y = 68 + 56, 76 + 56
     vm.wait_for_color((x + 300, y - 12), BLUE)
     time.sleep(0.3)
-    vm.right_click(x + 200, y + 200)                # on nothing
-    vm.click(x + 220, y + 200 + 4 + 22 + 11)        # "New folder"
+    vm.right_click(x + 200, y + 222)                # on nothing
+    vm.click(x + 220, y + 222 + 4 + 22 + 11)        # "New folder"
     vm.type("clicked\n")
     time.sleep(0.3)
     vm.right_click(x + 200, y + 110)                # on /clicked, after /bin
@@ -956,7 +956,7 @@ def test_dragging(vm):
     text = vm.wait_for("Moved to: /root\n")
     vm.wait_for(re.escape(PROMPT) + "$")
     names = re.findall(r"  (/\S+\.txt)", text)
-    assert sorted(n for n in names if "Big" not in n) == [
+    assert sorted(n for n in names if "Big" not in n and n != "/history.txt") == [
         "/c.txt", "/d/box/a.txt", "/d/box/b.txt", "/d/e.txt", "/d/f.txt"], text
     expect(vm.run("see /trash/.places"), "d.txt/d/d.txt")
 
@@ -977,6 +977,7 @@ def test_icons(vm):
     def background():
         return vm.colors(ICONS["first"])[0]
 
+    window(open=False)                              # the desktop is there
     empty = vm.colors((800, ICONS["first"][1]))[0]
     vm.wait_for_color(ICONS["first"], empty)
     vm.run("new /desktop/a note.txt")
@@ -1430,6 +1431,73 @@ def test_find(vm):
     expect(vm.run("see /root/find.txt"), "1 cat, 2 dog and 3 end")
 
 
+def test_replace(vm):
+    """Replace text in Notepad, undo that and do it again."""
+    vm.type("write /root/find.txt\nThe cat, the dog and THE end\n")
+    time.sleep(0.4)
+    vm.type("run notepad /root/find.txt &\n")
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.5)
+    vm.key("ctrl-h")
+    vm.type("the\n")
+    vm.type("a\n")                                  # one
+    vm.key("esc")
+    vm.key("ctrl-z")
+    vm.key("ctrl-y")
+    vm.key("ctrl-h")
+    vm.key("ret")
+    for key in ("backspace", "x", "y", "ctrl-a"):   # the two others
+        vm.key(key)
+    vm.key("ctrl-z")                                # both at once
+    vm.key("ctrl-z")
+    for i in range(3):                              # there are only two
+        vm.key("ctrl-y")
+    time.sleep(0.3)
+    vm.key("ctrl-s")
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 30), BLUE)
+    expect(vm.run("see /root/find.txt"), "a cat, xy dog and xy end")
+
+
+def test_icon_properties(vm):
+    """The window with the properties opens for one icon and for several."""
+    paper = (0xFB, 0xFB, 0xFC)
+    vm.run("mkd /desktop/box")
+    vm.run("new /desktop/one.txt")
+    vm.wait_for_color((cell(0, 6)[0] - 8, cell(0, 6)[1] - 10), (0xFB, 0xFB, 0xF8))
+    x, y = cell(0, 5)
+    vm.right_click(x, y)
+    vm.click(x + 20, y + 4 + 4 * 22 + 11)           # "Properties", the last one
+    vm.wait_for_color((620, 200), paper)
+    vm.key("esc")
+    vm.wait_for_color((500, 30), BLUE)
+    vm.click(*cell(0, 6))
+    vm.click_with("ctrl", x, y)
+    vm.key("ctrl-i")
+    vm.wait_for_color((500, 30), GREY)
+    time.sleep(0.4)
+    colors = vm.colors(*[(620, row) for row in range(80, 300, 10)])
+    assert colors.count(paper) >= 8, colors         # it is almost 100 high
+    vm.key("esc")
+    vm.wait_for_color((500, 30), BLUE)
+    expect(vm.run("info box"), "Usage")
+
+
+def test_history_is_kept(vm):
+    """A new shell knows the commands from before the restart."""
+    boot(vm)
+    expect(vm.run("history"), "] info box\n")
+    for i in range(3):                              # over "history" and "bye"
+        vm.key("up")
+    vm.type("\n")
+    vm.wait_for("Usage: info")
+    expect(vm.run("history clear"), "cleared")
+    text = vm.run("see /history.txt")               # only this command is in it
+    assert text.strip() == "see /history.txt", text
+    text = vm.run("history")
+    assert "info box" not in text, text
+
+
 def test_properties(vm):
     """The box with the properties opens, counts and closes."""
     for command in ("mkd /p", "mkd /p/box", "new /p/a.txt"):
@@ -1471,7 +1539,7 @@ def test_wrapping(vm):
     vm.click(681, 200, to=(401, 200))               # less than 50 columns
     time.sleep(0.5)
     vm.type("X")
-    vm.click(393, 200, to=(881, 200))               # over 100
+    vm.click(401, 200, to=(881, 200))               # over 100
     time.sleep(0.5)
     vm.type("Y\n")
     result = text[:-3] + "XYhij"
@@ -1487,6 +1555,7 @@ def test_wrapping(vm):
     vm.type("\n")
     vm.wait_for("\n=" + result + "\n")
     vm.wait_for(re.escape(PROMPT) + "$")
+    vm.click(401, 200, to=(681, 200))               # as wide as before
 
 
 def test_copy_progress(vm):
@@ -1669,7 +1738,9 @@ REPLACE_TESTS = [test_boot, test_copy_and_replace, test_power_off]
 REPLACE_IN_RAM_TESTS = [test_boot_without_disk] + REPLACE_TESTS[1:]
 UNDO_TESTS = [test_boot, test_undo, test_power_off]
 UNDO_IN_RAM_TESTS = [test_boot_without_disk] + UNDO_TESTS[1:]
-FIND_TESTS = [test_find, test_properties, test_wrapping, test_power_off]
+FIND_TESTS = [test_find, test_properties, test_wrapping, test_replace, test_icon_properties,
+              test_power_off]
+HISTORY_KEPT_TESTS = [test_history_is_kept, test_power_off]
 SORTING_TESTS = [test_boot, test_sorting, test_tab_key, test_power_off]
 SORTING_IN_RAM_TESTS = [test_boot_without_disk] + SORTING_TESTS[1:]
 PROGRESS_TESTS = [test_boot, test_copy_progress, test_power_off]
@@ -1848,7 +1919,9 @@ def main():
             return machine("undo-in-ram", UNDO_IN_RAM_TESTS)
 
         def find():
-            return machine("find", FIND_TESTS, disk=new_disk(workdir, "find.img", programs))
+            disk = new_disk(workdir, "find.img", programs)
+            return (machine("find", FIND_TESTS, disk=disk) and
+                    machine("history-kept", HISTORY_KEPT_TESTS, disk=disk))
 
         def sorting():
             return machine("sorting", SORTING_TESTS, disk=new_disk(workdir, "sorting.img", programs))

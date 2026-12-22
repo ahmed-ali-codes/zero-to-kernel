@@ -336,7 +336,7 @@ void terminal_resize(terminal_t *t, int rows, int cols) {
     uint32_t flags = interrupts_off();
     show_latest(t);
     /* Full-screen programs draw everything again themselves */
-    if (cols == t->cols || t->held_by || !wrap_again(t, rows, cols)) cut_off(t, rows, cols);
+    if (t->held_by || !wrap_again(t, rows, cols)) cut_off(t, rows, cols);
     t->dirty_first = 0;
     t->dirty_last  = rows - 1;
     if (t->held_by && t->held_by == t->foreground) add_key(t, KEY_RESIZE);

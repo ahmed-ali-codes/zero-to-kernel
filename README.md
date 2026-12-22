@@ -36,10 +36,11 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Bootloader | GRUB 2 (Multiboot spec) |
 | Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
 | Desktop | Windows you can move, resize, minimize and close, taskbar with clock, mouse pointer, up to 16 windows |
+| Icons | Apps on the desktop, and every file and folder you put into `/desktop` |
 | Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
-| Files | Copy, move, rename and delete, also whole folders and several items at once; search by name; right-click menu; deleted files can be restored from the trash |
+| Files | Copy, move, rename and delete, also whole folders and several items at once; drag items into folders; search by name; right-click menu; deleted files can be restored from the trash |
 | Calculator | Decimal numbers with 12 digits, percent, `*` and `/` before `+` and `-` |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
@@ -74,6 +75,7 @@ MiniOS/
 │   ├── gfx.c             ; Graphics screen
 │   ├── window.c          ; Windows and their events
 │   ├── desktop.c         ; Taskbar, mouse pointer, moving and resizing windows
+│   ├── icons.c           ; Icons on the desktop
 │   ├── clipboard.c       ; Text for copy and paste
 │   ├── pmm.c             ; Page allocator (which RAM is free)
 │   ├── memory.c          ; Heap allocator
@@ -151,7 +153,9 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
-- Right-click the desktop for a menu, or an item in Files for what you can do with it.
+- Double-click an icon on the desktop to open it. Files and folders in `/desktop` get an icon, too: up to 64, as far as there is room.
+- Right-click the desktop, an icon, a terminal, Notepad or an item in Files for a menu.
+- In Files, drag items onto a folder, onto "Up" or onto "Trash" to move them there. Escape stops dragging. Dragging to another window or to the desktop is not possible; use Ctrl+X and Ctrl+V for that.
 - In Files, select several items with Ctrl+click, Shift+click or Shift+arrows, or all with Ctrl+A. Copy, cut, delete and restore then work on all of them.
 - In Files, Ctrl+F searches the open folder and everything below it for a part of a name. "Show in folder" goes to where a result is, Escape goes back.
 - In Files, Ctrl+C or Ctrl+X takes the selected items and Ctrl+V puts them into the open folder, also in another Files window. F2 renames. There are buttons for all of them.
@@ -289,6 +293,7 @@ goto [dir]    — change current directory
 wdir          — print working directory
 hunt[file][w] — search word inside file
 find [name]   — search for files and directories by name
+open [name]   — open a file, program or directory in its window
 cnt [file]    — count words, lines, and bytes
 top [file][n] — show the first n lines of a file
 btm [file][n] — show the last n lines of a file

@@ -13,7 +13,10 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Calculator with decimal numbers.
 - Files: select several items with Ctrl, Shift or Ctrl+A; copy, move, delete and restore them together.
 - Search by name: Ctrl+F in Files, `find` in the terminal.
-- Right-click menus on the desktop and in Files.
+- Right-click menus on the desktop and its icons and in Files, terminals and Notepad.
+- Icons on the desktop for apps and for everything in `/desktop`.
+- Files: drag items into a folder, a level up or to the trash.
+- `open` opens a file, program or directory from a terminal.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.
 - Any picture can be the desktop background.

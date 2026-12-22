@@ -107,7 +107,7 @@ void fs_unlock(void);
 ```c
 const char *fs_init(void);
 ```
-- **Description**: Uses the FAT16 disk if there is one, otherwise RAM. Creates `/root` if it is missing.
+- **Description**: Uses the FAT16 disk if there is one, otherwise RAM. Creates `/root` and `/desktop` if they are missing.
 - **Return**: Text for the boot screen.
 
 ### `path_resolve` (`path.h`)
@@ -243,6 +243,8 @@ From [user/lib.h](user/lib.h):
 | `delete_all(path)` | Delete a file, or a directory with everything in it, for good |
 | `free_name(directory, name, path)` | A path that is not in use: "a.txt", "a 2.txt", ... |
 | `trash_put(path)`, `trash_restore(name, path)` | The trash, see [user/trash.h](user/trash.h) |
+| `open_path(path)` | Open any file with the right program, see [user/open_path.h](user/open_path.h) |
+| `join_arguments(argc, argv, first, path)` | Put a file name with spaces together again |
 | `decimal_add(a, b, out)` and others | Decimal numbers, see [user/decimal.h](user/decimal.h) |
 | `read_directory(path, &entries)` | Entries sorted by name; `free()` them |
 | `find_files(directory, text, max, &results)` | Everything below a directory with this text in its name; `free()` the results |

@@ -99,6 +99,29 @@ static int ram_remove(const char *path) {
     return FS_OK;
 }
 
+/* The rest of the path of `n` if it is `dir` or anywhere inside of it, or NULL */
+static const char *path_below(const node_t *n, const char *dir) {
+    size_t len = strlen(dir);
+    if (strncmp(n->path, dir, len) != 0) return 0;
+    return n->path[len] == '\0' || n->path[len] == '/' ? n->path + len : 0;
+}
+
+static int ram_move(const char *from, const char *to) {
+    for (node_t *n = nodes; n; n = n->next) {
+        const char *rest = path_below(n, from);
+        if (rest && strlen(to) + strlen(rest) >= PATH_MAX) return ERR_PATH_TOO_LONG;
+    }
+    for (node_t *n = nodes; n; n = n->next) {
+        const char *rest = path_below(n, from);
+        char path[PATH_MAX];
+        if (!rest) continue;
+        strcpy(path, to);
+        strcat(path, rest);
+        strcpy(n->path, path);
+    }
+    return FS_OK;
+}
+
 static int ram_list(const char *dir, fs_visit_t visit, void *ctx) {
     for (node_t *n = nodes; n; n = n->next) {
         if (child_name(n, dir)) {
@@ -117,5 +140,6 @@ static void ram_space(uint32_t *total_kb, uint32_t *free_kb) {
 
 const fs_backend_t ramfs_backend = {
     "RAM (lost at power off)",
-    ram_stat, ram_create, ram_read, ram_write, ram_remove, ram_list, ram_space
+    ram_stat, ram_create, ram_read, ram_write, ram_remove, ram_move,
+    ram_list, ram_space
 };

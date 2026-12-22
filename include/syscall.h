@@ -121,6 +121,10 @@
                                                             large as the screen;
                                                             pixels = 0: none   */
 
+/* More about files */
+#define SYS_MOVE          44   /* (path, new path)          move or rename a
+                                                            file or directory  */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 
@@ -144,6 +148,7 @@
 #define ERR_TOO_MANY       (-15)
 #define ERR_NO_GRAPHICS    (-16)
 #define ERR_NO_SOUND       (-17)
+#define ERR_INTO_ITSELF    (-18)
 
 /* --------------------------------------------------------------------------
  * Data passed between the kernel and programs

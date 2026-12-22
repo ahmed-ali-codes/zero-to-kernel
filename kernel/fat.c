@@ -415,6 +415,10 @@ static int make_short_name(uint32_t dir, const char *name, uint8_t *out) {
     return ERR_NO_SPACE;
 }
 
+static uint32_t long_name_parts(const char *name) {
+    return (strlen(name) + LFN_CHARS - 1) / LFN_CHARS;
+}
+
 static int clear_cluster(uint32_t cluster) {
     uint8_t zero[SECTOR_SIZE];
     memset(zero, 0, sizeof(zero));
@@ -460,25 +464,49 @@ static int find_free_entries(uint32_t dir, uint32_t count, uint32_t *first) {
     return FS_OK;
 }
 
+/* A new entry needs its short name and a place in the directory. Fills in the
+ * first 11 bytes of `raw`. */
+static int prepare_entry(uint32_t dir, const char *name, uint8_t *raw, uint32_t *first) {
+    if (!allowed_name(name)) return ERR_BAD_NAME;
+    int result = make_short_name(dir, name, raw);
+    if (result != FS_OK) return result;
+    return find_free_entries(dir, long_name_parts(name) + 1, first);
+}
+
+/* Write the long name, last part first, then the main entry */
+static int write_new_entry(uint32_t dir, const char *name, const uint8_t *main_entry,
+                           uint32_t first) {
+    uint8_t  checksum = short_name_checksum(main_entry);
+    uint32_t len = strlen(name), parts = long_name_parts(name);
+    for (uint32_t i = 0; i < parts; i++) {
+        uint8_t  raw[ENTRY_SIZE];
+        uint32_t part = parts - i;
+        memset(raw, 0, sizeof(raw));
+        raw[0]        = (uint8_t)(part | (i == 0 ? LFN_LAST : 0));
+        raw[ENT_ATTR] = ATTR_LFN;
+        raw[13]       = checksum;
+        for (uint32_t k = 0; k < LFN_CHARS; k++) {
+            uint32_t at = (part - 1) * LFN_CHARS + k;
+            put16(raw + lfn_offsets[k], at < len ? (uint8_t)name[at] : at == len ? 0 : 0xFFFF);
+        }
+        if (write_entry(dir, first + i, raw) < 0) return ERR_IO;
+    }
+    return write_entry(dir, first + parts, main_entry) < 0 ? ERR_IO : FS_OK;
+}
+
 static int fat_create(const char *path, int directory) {
     char     parent[PATH_MAX];
     uint8_t  main_entry[ENTRY_SIZE];
     uint32_t dir, first, cluster = 0;
 
     const char *name = path_split(path, parent);
-    if (!allowed_name(name)) return ERR_BAD_NAME;
     int result = find_dir(parent, &dir);
     if (result != FS_OK) return result;
 
     memset(main_entry, 0, sizeof(main_entry));
-    result = make_short_name(dir, name, main_entry);
-    if (result != FS_OK) return result;
     main_entry[ENT_ATTR] = directory ? ATTR_DIR : ATTR_FILE;
     set_time(main_entry);
-
-    uint32_t len   = strlen(name);
-    uint32_t parts = (len + LFN_CHARS - 1) / LFN_CHARS;
-    result = find_free_entries(dir, parts + 1, &first);
+    result = prepare_entry(dir, name, main_entry, &first);
     if (result != FS_OK) return result;
 
     if (directory) {
@@ -498,22 +526,8 @@ static int fat_create(const char *path, int directory) {
         }
     }
 
-    /* Long name, last part first, then the main entry */
-    uint8_t checksum = short_name_checksum(main_entry);
-    for (uint32_t i = 0; i < parts; i++) {
-        uint8_t  raw[ENTRY_SIZE];
-        uint32_t part = parts - i;
-        memset(raw, 0, sizeof(raw));
-        raw[0]        = (uint8_t)(part | (i == 0 ? LFN_LAST : 0));
-        raw[ENT_ATTR] = ATTR_LFN;
-        raw[13]       = checksum;
-        for (uint32_t k = 0; k < LFN_CHARS; k++) {
-            uint32_t at = (part - 1) * LFN_CHARS + k;
-            put16(raw + lfn_offsets[k], at < len ? (uint8_t)name[at] : at == len ? 0 : 0xFFFF);
-        }
-        if (write_entry(dir, first + i, raw) < 0) return ERR_IO;
-    }
-    if (write_entry(dir, first + parts, main_entry) < 0) return ERR_IO;
+    result = write_new_entry(dir, name, main_entry, first);
+    if (result != FS_OK) return result;
     return ata_flush() < 0 ? ERR_IO : FS_OK;
 }
 
@@ -628,6 +642,16 @@ static int is_dot_entry(const found_t *f) {
     return strcmp(f->name, ".") == 0 || strcmp(f->name, "..") == 0;
 }
 
+static int free_entries(uint32_t dir, uint32_t first, uint32_t last) {
+    for (uint32_t i = first; i <= last; i++) {
+        uint8_t raw[ENTRY_SIZE];
+        if (read_entry(dir, i, raw) != 0) return ERR_IO;
+        raw[0] = NAME_FREE;
+        if (write_entry(dir, i, raw) < 0) return ERR_IO;
+    }
+    return FS_OK;
+}
+
 static int fat_remove(const char *path) {
     found_t f, child;
     int result = find(path, &f);
@@ -641,15 +665,78 @@ static int fat_remove(const char *path) {
         }
         if (result < 0) return ERR_IO;
     }
-    for (uint32_t i = f.first; i <= f.index; i++) {
-        uint8_t raw[ENTRY_SIZE];
-        if (read_entry(f.dir, i, raw) != 0) return ERR_IO;
-        raw[0] = NAME_FREE;
-        if (write_entry(f.dir, i, raw) < 0) return ERR_IO;
-    }
+    if (free_entries(f.dir, f.first, f.index) != FS_OK) return ERR_IO;
     result = free_chain(start_cluster(&f));
     if (ata_flush() < 0) return ERR_IO;
     return result;
+}
+
+/* Would everything in this directory still have a path that is short enough,
+ * if its own path had this length? */
+static int check_paths(uint32_t dir, size_t length) {
+    struct { uint32_t dir, index; size_t length; } levels[PATH_MAX / 2];
+    int depth = 0;
+    levels[0].dir    = dir;
+    levels[0].index  = 0;
+    levels[0].length = length;
+    while (depth >= 0) {
+        found_t f;
+        int result = next_file(levels[depth].dir, &levels[depth].index, &f);
+        if (result < 0) return ERR_IO;
+        if (result > 0) {
+            depth--;
+            continue;
+        }
+        if (is_dot_entry(&f)) continue;
+        length = levels[depth].length + 1 + strlen(f.name);
+        if (length >= PATH_MAX) return ERR_PATH_TOO_LONG;
+        if (!is_dir(&f)) continue;
+        if (!valid_cluster(start_cluster(&f))) return ERR_IO;
+        if (++depth == PATH_MAX / 2) return ERR_PATH_TOO_LONG;
+        levels[depth].dir    = start_cluster(&f);
+        levels[depth].index  = 0;
+        levels[depth].length = length;
+    }
+    return FS_OK;
+}
+
+/* The ".." entry of a directory leads to its parent */
+static int set_parent(uint32_t dir, uint32_t parent) {
+    uint8_t raw[ENTRY_SIZE];
+    if (read_entry(dir, 1, raw) != 0 || memcmp(raw, "..         ", 11) != 0) return ERR_IO;
+    put16(raw + ENT_CLUSTER, parent);             /* 0 means the root */
+    return write_entry(dir, 1, raw) < 0 ? ERR_IO : FS_OK;
+}
+
+/* The contents stay where they are; only the entry moves. The new one is
+ * written first, so that losing power never loses the file. */
+static int fat_move(const char *from, const char *to) {
+    char     parent[PATH_MAX];
+    uint8_t  entry[ENTRY_SIZE];
+    uint32_t dir, first;
+    found_t  f;
+
+    const char *name = path_split(to, parent);
+    int result = find(from, &f);
+    if (result == FS_OK) result = find_dir(parent, &dir);
+    if (result == FS_OK && is_dir(&f)) {
+        if (!valid_cluster(start_cluster(&f))) return ERR_IO;
+        if (strlen(to) > strlen(from)) result = check_paths(start_cluster(&f), strlen(to));
+    }
+    if (result != FS_OK) return result;
+
+    memcpy(entry, f.raw, ENTRY_SIZE);
+    entry[ENT_CASE] = 0;
+    result = prepare_entry(dir, name, entry, &first);
+    if (result != FS_OK) return result;
+    result = write_new_entry(dir, name, entry, first);
+    if (result == FS_OK && is_dir(&f) && dir != f.dir) result = set_parent(start_cluster(&f), dir);
+    if (result != FS_OK) {
+        free_entries(dir, first, first + long_name_parts(name));
+        return result;
+    }
+    result = free_entries(f.dir, f.first, f.index);
+    return ata_flush() < 0 ? ERR_IO : result;
 }
 
 static int fat_list(const char *path, fs_visit_t visit, void *ctx) {
@@ -673,7 +760,8 @@ static void fat_space(uint32_t *total_kb, uint32_t *free_kb) {
 
 const fs_backend_t fat_backend = {
     "Disk (FAT16)",
-    fat_stat, fat_create, fat_read, fat_write, fat_remove, fat_list, fat_space
+    fat_stat, fat_create, fat_read, fat_write, fat_remove, fat_move,
+    fat_list, fat_space
 };
 
 /* --------------------------------------------------------------------------

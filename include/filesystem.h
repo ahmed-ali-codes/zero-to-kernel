@@ -37,6 +37,9 @@ typedef struct {
     /* Replaces the whole contents; the old contents survive a failure */
     int  (*write)(const char *path, const void *data, uint32_t len);
     int  (*remove)(const char *path);
+    /* The caller has checked that the new parent exists, that the name is free
+     * (or differs only in upper and lower case) and not inside of `from` */
+    int  (*move)(const char *from, const char *to);
     int  (*list)(const char *dir, fs_visit_t visit, void *ctx);
     void (*space)(uint32_t *total_kb, uint32_t *free_kb);
 } fs_backend_t;
@@ -86,6 +89,10 @@ int fs_load(const char *path, void **data);
 
 /* Delete a file or empty directory. Returns 0 or an error. */
 int fs_delete(const char *path);
+
+/* Move or rename a file or directory; never replaces another one. /bin and
+ * /root stay where they are. Returns 0 or an error. */
+int fs_move(const char *from, const char *to);
 
 /* Store up to `max` entries of a directory, in no particular order. Returns
  * how many there are, which may be more, or an error. */

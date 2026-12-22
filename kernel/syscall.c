@@ -128,6 +128,11 @@ static int locked_file_call(const registers_t *r, const char *path) {
         case SYS_CREATE:     return fs_create(path, r->ecx != 0);
         case SYS_DELETE:     return fs_delete(path);
         case SYS_GO_TO:      return sys_go_to(path);
+        case SYS_MOVE: {
+            char new_path[PATH_MAX];
+            int result = get_path(r->ecx, new_path);
+            return result < 0 ? result : fs_move(path, new_path);
+        }
         case SYS_START: {
             char line[LINE_MAX];
             if (get_text(r->ecx, line, sizeof(line)) < 0) return ERR_FAILED;
@@ -282,6 +287,7 @@ static int system_call(const registers_t *r) {
         case SYS_FILE_SIZE: case SYS_READ_FILE: case SYS_WRITE_FILE:
         case SYS_FILE_INFO: case SYS_LIST_DIR:  case SYS_CREATE:
         case SYS_DELETE:    case SYS_GO_TO:     case SYS_START:
+        case SYS_MOVE:
             return file_call(r);
 
         case SYS_WAIT:

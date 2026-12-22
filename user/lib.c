@@ -38,6 +38,7 @@ int      file_info(const char *path, file_info_t *i) { return CALL(SYS_FILE_INFO
 int      create_file(const char *path)      { return CALL(SYS_CREATE, path, 0, 0, 0); }
 int      make_directory(const char *path)   { return CALL(SYS_CREATE, path, 1, 0, 0); }
 int      delete_file(const char *path)      { return CALL(SYS_DELETE, path, 0, 0, 0); }
+int      move_file(const char *from, const char *to) { return CALL(SYS_MOVE, from, to, 0, 0); }
 int      go_to_directory(const char *path)  { return CALL(SYS_GO_TO, path, 0, 0, 0); }
 
 int      start_program(const char *path, const char *line) { return CALL(SYS_START, path, line, 0, 0); }
@@ -127,6 +128,7 @@ const char *error_text(int error) {
         case ERR_NO_GRAPHICS:   return "needs graphics, but MiniOS runs in text mode";
         case ERR_TOO_MANY:      return "too many are open";
         case ERR_NO_SOUND:      return "no sound card";
+        case ERR_INTO_ITSELF:   return "cannot be put into itself";
         default:                return "not possible";
     }
 }
@@ -355,4 +357,70 @@ int read_directory(const char *path, file_info_t **entries) {
         *entries = list;
         return count;
     }
+}
+
+/* --------------------------------------------------------------------------
+ * Copying files and directories
+ * -------------------------------------------------------------------------- */
+static int is_inside(const char *path, const char *directory) {
+    if (strcmp(directory, "/") == 0) return 1;
+    for (; *directory; path++, directory++) {
+        char a = *path, b = *directory;
+        if (a >= 'A' && a <= 'Z') a = (char)(a + 32);          /* as on the disk */
+        if (b >= 'A' && b <= 'Z') b = (char)(b + 32);
+        if (a != b) return 0;
+    }
+    return *path == '/';
+}
+
+static int copy_one(const char *from, const char *to) {
+    char *data;
+    int size = load_file(from, &data);
+    if (size < 0) return size;
+    int result = create_file(to);
+    if (result == 0) {
+        result = write_file(to, data, (size_t)size);
+        if (result < 0) delete_file(to);
+    }
+    free(data);
+    return result < 0 ? result : 0;
+}
+
+static void delete_all(const char *directory) {
+    file_info_t *entries;
+    char path[PATH_MAX];
+    int count = read_directory(directory, &entries);
+    for (int i = 0; i < count; i++) {
+        if (path_resolve(directory, entries[i].name, path) < 0) continue;
+        if (entries[i].is_dir) delete_all(path);
+        else delete_file(path);
+    }
+    if (count >= 0) free(entries);
+    delete_file(directory);
+}
+
+static int copy_directory(const char *from, const char *to) {
+    file_info_t *entries;
+    int count = read_directory(from, &entries);
+    if (count < 0) return count;
+    int result = make_directory(to);
+    if (result < 0) {
+        free(entries);
+        return result;
+    }
+    for (int i = 0; i < count && result == 0; i++) {
+        char old_path[PATH_MAX], new_path[PATH_MAX];
+        if (path_resolve(from, entries[i].name, old_path) < 0 ||
+            path_resolve(to, entries[i].name, new_path) < 0) result = ERR_PATH_TOO_LONG;
+        else if (entries[i].is_dir) result = copy_directory(old_path, new_path);
+        else result = copy_one(old_path, new_path);
+    }
+    free(entries);
+    if (result < 0) delete_all(to);                /* all of it or nothing */
+    return result;
+}
+
+int copy_file(const char *from, const char *to) {
+    if (!is_directory(from)) return copy_one(from, to);
+    return is_inside(to, from) ? ERR_INTO_ITSELF : copy_directory(from, to);
 }

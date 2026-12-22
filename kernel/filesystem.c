@@ -107,6 +107,44 @@ int fs_delete(const char *path) {
     return backend->remove(path);
 }
 
+static char fold(char c, int ignore_case) {
+    return ignore_case && c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+}
+
+/* Does `path` start with all of `start`? The disk ignores upper and lower case. */
+static int starts_with(const char *path, const char *start) {
+    int ignore_case = fs_on_disk();
+    while (*start && fold(*path, ignore_case) == fold(*start, ignore_case)) {
+        path++;
+        start++;
+    }
+    return !*start;
+}
+
+static int same_path(const char *a, const char *b) {
+    return strlen(a) == strlen(b) && starts_with(a, b);
+}
+
+int fs_move(const char *from, const char *to) {
+    file_info_t info;
+    char parent[PATH_MAX];
+
+    if (strcmp(from, "/") == 0) return ERR_FAILED;
+    if (same_path(from, "/bin") || same_path(from, "/root")) return ERR_FAILED;
+    int result = fs_info(from, &info);
+    if (result < 0) return result;
+    if (strcmp(from, to) == 0) return FS_OK;
+    if (info.is_dir && starts_with(to, from) && to[strlen(from)] == '/') return ERR_INTO_ITSELF;
+    if (!same_path(from, to)) {
+        result = fs_info(to, &info);
+        if (result == FS_OK) return ERR_EXISTS;
+        if (result != ERR_NOT_FOUND) return result;
+    }
+    path_split(to, parent);
+    if (!fs_is_dir(parent)) return ERR_NO_DIRECTORY;
+    return backend->move(from, to);
+}
+
 typedef struct {
     file_info_t *entries;
     int count, max;

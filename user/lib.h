@@ -67,6 +67,9 @@ int      is_directory(const char *path);
 int      create_file(const char *path);
 int      make_directory(const char *path);
 int      delete_file(const char *path);              /* or empty directory */
+int      copy_file(const char *from, const char *to);   /* or a whole directory. Both
+                                                   paths start with '/'; `to` must not exist */
+int      move_file(const char *from, const char *to);   /* also renames; directories, too */
 int      go_to_directory(const char *path);
 int      read_directory(const char *path, file_info_t **entries);
                                    /* sorted by name; free() it. Returns how many */

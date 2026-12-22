@@ -179,12 +179,14 @@ typedef struct {
 
 typedef enum {
     EVENT_KEY = 1,                  /* key, modifiers: see keys.h */
-    EVENT_MOUSE_DOWN,               /* x, y: from the window's top left corner */
+    EVENT_MOUSE_DOWN,               /* x, y: from the window's top left corner;
+                                       modifiers: held on the keyboard */
     EVENT_MOUSE_UP,
     EVENT_MOUSE_MOVE,
     EVENT_SCROLL,                   /* key: steps, positive = towards the user */
     EVENT_CLOSE,                    /* the user wants the window to go away */
     EVENT_RESIZE,                   /* x, y: wanted width and height */
+    EVENT_RIGHT_DOWN,               /* the right mouse button, like EVENT_MOUSE_DOWN */
 } event_type_t;
 
 typedef struct {

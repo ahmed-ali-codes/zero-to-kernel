@@ -170,6 +170,10 @@ static void keyboard_irq_handler(registers_t *regs) {
     if (c) desktop_key(c, (shift_held ? MOD_SHIFT : 0) | (alt_held ? MOD_ALT : 0));
 }
 
+int keyboard_modifiers(void) {
+    return (shift_held ? MOD_SHIFT : 0) | (alt_held ? MOD_ALT : 0) | (ctrl_held ? MOD_CTRL : 0);
+}
+
 void keyboard_install(void) {
     /* Flush the keyboard buffer in case there are unread keys from GRUB */
     while (inb(0x64) & 1) {

@@ -9,4 +9,7 @@
  * presses go to desktop_key(). */
 void keyboard_install(void);
 
+/* The keys held down now: MOD_SHIFT, MOD_ALT and MOD_CTRL, see keys.h */
+int keyboard_modifiers(void);
+
 #endif /* KEYBOARD_H */

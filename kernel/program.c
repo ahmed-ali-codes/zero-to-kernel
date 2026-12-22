@@ -179,9 +179,13 @@ int program_start_shell(terminal_t *terminal, const char *command) {
     return id;
 }
 
-int program_start_builtin(const char *name) {
+int program_start_builtin(const char *line) {
+    char name[TASK_NAME_MAX] = "";
+    const char *space = strchr(line, ' ');
+    strncpy(name, line, space && space - line < TASK_NAME_MAX ? (size_t)(space - line)
+                                                              : TASK_NAME_MAX - 1);
     const builtin_t *b = find_builtin(name);
-    return b ? start(name, b->data, b->size, name, "/root", 0) : ERR_NOT_FOUND;
+    return b ? start(name, b->data, b->size, line, "/root", 0) : ERR_NOT_FOUND;
 }
 
 void program_copy_builtins(void) {

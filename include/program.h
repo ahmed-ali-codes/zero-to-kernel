@@ -18,8 +18,9 @@ int program_start(const char *path, const char *line, const char *cwd, terminal_
  * this kernel. Returns its task id or an error. */
 int program_start_shell(terminal_t *terminal, const char *command);
 
-/* Start the built-in copy of a program without a terminal */
-int program_start_builtin(const char *name);
+/* Start the built-in copy of a program without a terminal. `line` is its name
+ * and maybe arguments. */
+int program_start_builtin(const char *line);
 
 /* Put the built-in programs in /bin, for when files are kept in RAM */
 void program_copy_builtins(void);

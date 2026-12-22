@@ -43,7 +43,6 @@ static void mouse_write_ack(uint8_t data) {
 }
 
 /* Bits in the first byte of a packet */
-#define PACKET_LEFT_BUTTON  0x01
 #define PACKET_ALWAYS_SET   0x08
 #define PACKET_X_NEGATIVE   0x10
 #define PACKET_Y_NEGATIVE   0x20
@@ -83,7 +82,7 @@ static void mouse_irq_handler(registers_t *regs) {
     if (flags & PACKET_OVERFLOW) dx = dy = 0;
     /* The mouse counts upwards, the screen downwards */
     desktop_mouse(dx, -dy, mouse_packet_size == 4 ? (int8_t)mouse_packet[3] : 0,
-                  flags & PACKET_LEFT_BUTTON);
+                  flags & (MOUSE_LEFT | MOUSE_RIGHT));
 }
 
 void mouse_install(void) {

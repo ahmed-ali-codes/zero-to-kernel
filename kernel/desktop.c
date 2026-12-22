@@ -11,8 +11,10 @@
 #include "../include/filesystem.h"
 #include "../include/gfx.h"
 #include "../include/idt.h"
+#include "../include/keyboard.h"
 #include "../include/keys.h"
 #include "../include/memory.h"
+#include "../include/menu.h"
 #include "../include/pmm.h"
 #include "../include/program.h"
 #include "../include/rtc.h"
@@ -381,6 +383,10 @@ static void draw_taskbar(void) {
     draw_text(&screen, clock_area().x + GAP, bar().y + 8, clock_text, COLOR_TEXT);
 }
 
+/* The menu after a right click on the background */
+static menu_t menu;
+enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_NO_PICTURE };
+
 static void draw_part(rect_t area) {
     screen.clip = area;
 
@@ -398,6 +404,7 @@ static void draw_part(rect_t area) {
         draw_rect(&screen, notice_area(), COLOR_CLOSE);
         draw_text(&screen, notice_area().x + 12, notice_area().y + 8, notice_text, COLOR_TEXT);
     }
+    menu_draw(&screen, &menu);
     draw_pointer();
     screen.clip = rect(0, 0, screen.width, screen.height);
     gfx_show(&screen, area, 0, 0);
@@ -495,9 +502,9 @@ static void collect_tasks(void) {
     }
 }
 
-static void launch(int index) {
-    int result = launchers[index].program ? program_start_builtin(launchers[index].program)
-                                          : desktop_open_terminal("");
+/* NULL = a new terminal */
+static void launch(const char *program) {
+    int result = program ? program_start_builtin(program) : desktop_open_terminal("");
     if (result == ERR_NO_MEMORY) desktop_notice("Not enough memory.");
     else if (result < 0) desktop_notice("Too many programs are running.");
 }
@@ -512,7 +519,7 @@ static window_t *minimizing = 0;         /* its minimize button is held */
 static window_t *resized = 0;            /* its border is held, at `sides` */
 static int drag_x, drag_y;               /* from the pointer to the window */
 static int drag_width, drag_height;      /* the size if the pointer were at 0, 0 */
-static int button = 0;
+static int button = 0, right_button = 0;
 
 void desktop_forget(const void *window) {
     if (dragged == window) dragged = 0;
@@ -561,8 +568,31 @@ static void ask_to_close(window_t *w) {
     else window_send(w, EVENT_CLOSE, 0, 0, 0, 0);
 }
 
-static void send_mouse(window_t *w, int type, int wheel) {
-    window_send(w, type, mouse_x - w->x, mouse_y - w->y, wheel, 0);
+static void send_mouse(window_t *w, int type, int wheel, int modifiers) {
+    window_send(w, type, mouse_x - w->x, mouse_y - w->y, wheel, modifiers);
+}
+
+static void open_menu(void) {
+    menu_clear(&menu);
+    menu_add(&menu, "New terminal", MENU_TERMINAL);
+    menu_add(&menu, "Files", MENU_FILES);
+    menu_add(&menu, "Search files", MENU_SEARCH);
+    menu_add(&menu, "Trash", MENU_TRASH);
+    menu_add(&menu, "Settings", MENU_SETTINGS);
+    if (wallpaper_on) menu_add(&menu, "Remove picture", MENU_NO_PICTURE);
+    menu_open(&menu, mouse_x, mouse_y, rect(0, 0, screen.width, bar().y));
+    desktop_redraw(menu_area(&menu));
+}
+
+static void choose(int id) {
+    switch (id) {
+        case MENU_TERMINAL:   launch(0);               break;
+        case MENU_FILES:      launch("files");         break;
+        case MENU_SEARCH:     launch("files -search"); break;
+        case MENU_TRASH:      launch("files /trash");  break;
+        case MENU_SETTINGS:   launch("settings");      break;
+        case MENU_NO_PICTURE: launch("wallpaper off"); break;
+    }
 }
 
 /* Dragging in a terminal selects text. Above or below it, scroll. */
@@ -581,6 +611,11 @@ static void select_text(const window_t *w, int start) {
 }
 
 static void handle_key(char key, int modifiers) {
+    if (menu.open && !(modifiers & MOD_ALT)) {
+        desktop_redraw(menu_area(&menu));
+        choose(menu_key(&menu, key));
+        return;
+    }
     window_t *front = window_front();
     if (!front) return;
     if (modifiers & MOD_ALT) {
@@ -595,7 +630,7 @@ static void handle_key(char key, int modifiers) {
 
 static void press_taskbar(void) {
     for (int i = 0; i < LAUNCHERS; i++) {
-        if (rect_has(launcher_button(i), mouse_x, mouse_y)) launch(i);
+        if (rect_has(launcher_button(i), mouse_x, mouse_y)) launch(launchers[i].program);
     }
     for (window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
         if (!w->used || w->closed || !rect_has(window_button(w), mouse_x, mouse_y)) continue;
@@ -605,7 +640,12 @@ static void press_taskbar(void) {
     }
 }
 
-static void press(void) {
+static void press(int modifiers) {
+    if (menu.open) {
+        desktop_redraw(menu_area(&menu));
+        choose(menu_click(&menu, mouse_x, mouse_y));
+        return;
+    }
     if (rect_has(bar(), mouse_x, mouse_y)) {
         press_taskbar();
         return;
@@ -621,7 +661,7 @@ static void press(void) {
     } else if (rect_has(window_content(w), mouse_x, mouse_y)) {
         grabbed = w;
         if (w->terminal) select_text(w, 1);
-        else send_mouse(w, EVENT_MOUSE_DOWN, 0);
+        else send_mouse(w, EVENT_MOUSE_DOWN, 0, modifiers);
     } else if (sides) {
         resized     = w;
         drag_width  = w->width + (sides & SIDE_LEFT ? mouse_x : -mouse_x);
@@ -635,8 +675,26 @@ static void press(void) {
     }
 }
 
+static void press_right(int modifiers) {
+    if (menu.open) {
+        desktop_redraw(menu_area(&menu));
+        menu.open = 0;
+    }
+    if (button || rect_has(bar(), mouse_x, mouse_y)) return;
+    window_t *w = window_at(mouse_x, mouse_y);
+    if (!w) {
+        open_menu();
+        return;
+    }
+    window_raise(w);
+    update_sides();
+    if (rect_has(window_content(w), mouse_x, mouse_y)) {
+        send_mouse(w, EVENT_RIGHT_DOWN, 0, modifiers);
+    }
+}
+
 static void release(void) {
-    if (grabbed) send_mouse(grabbed, EVENT_MOUSE_UP, 0);
+    if (grabbed) send_mouse(grabbed, EVENT_MOUSE_UP, 0, 0);
     if (closing && rect_has(window_close_button(closing), mouse_x, mouse_y)) ask_to_close(closing);
     if (minimizing && rect_has(window_minimize_button(minimizing), mouse_x, mouse_y)) {
         window_minimize(minimizing);
@@ -645,7 +703,7 @@ static void release(void) {
     update_sides();
 }
 
-static void handle_mouse(int dx, int dy, int wheel, int left_button) {
+static void handle_mouse(int dx, int dy, int wheel, int buttons, int modifiers) {
     if (dx || dy) {
         desktop_redraw(pointer_area());
         mouse_x = within(mouse_x + dx, screen.width);
@@ -654,20 +712,26 @@ static void handle_mouse(int dx, int dy, int wheel, int left_button) {
         desktop_redraw(pointer_area());
 
         window_t *w = grabbed ? grabbed : window_at(mouse_x, mouse_y);
-        if (dragged) window_move(dragged, mouse_x + drag_x, mouse_y + drag_y);
+        if (menu.open) {
+            if (menu_move(&menu, mouse_x, mouse_y)) desktop_redraw(menu_area(&menu));
+        } else if (dragged) window_move(dragged, mouse_x + drag_x, mouse_y + drag_y);
         else if (resized) drag_border();
         else if (grabbed && grabbed->terminal) select_text(grabbed, 0);
         else if (w && (grabbed || rect_has(window_content(w), mouse_x, mouse_y))) {
-            send_mouse(w, EVENT_MOUSE_MOVE, 0);
+            send_mouse(w, EVENT_MOUSE_MOVE, 0, 0);
         }
     }
-    if (left_button != button) {
-        button = left_button;
-        if (button) press(); else release();
+    if ((buttons & MOUSE_LEFT) != button) {
+        button = buttons & MOUSE_LEFT;
+        if (button) press(modifiers); else release();
+    }
+    if ((buttons & MOUSE_RIGHT) != right_button) {
+        right_button = buttons & MOUSE_RIGHT;
+        if (right_button) press_right(modifiers);
     }
     window_t *under = wheel ? window_at(mouse_x, mouse_y) : 0;
     if (under && under->terminal) terminal_scroll(under->terminal, -wheel * SCROLL_LINES);
-    else if (under) send_mouse(under, EVENT_SCROLL, wheel);
+    else if (under) send_mouse(under, EVENT_SCROLL, wheel, 0);
 }
 
 /* --------------------------------------------------------------------------
@@ -676,7 +740,7 @@ static void handle_mouse(int dx, int dy, int wheel, int left_button) {
 typedef struct {
     int is_key;
     int key, modifiers;
-    int dx, dy, wheel, left_button;
+    int dx, dy, wheel, buttons;
     int button_changed;                  /* after the movement */
 } input_t;
 
@@ -700,14 +764,14 @@ void desktop_key(char key, int modifiers) {
     }
 }
 
-void desktop_mouse(int dx, int dy, int wheel, int left_button) {
+void desktop_mouse(int dx, int dy, int wheel, int buttons) {
     if (!running) {
         if (wheel) terminal_scroll(&boot_terminal, -wheel * SCROLL_LINES);
         return;
     }
-    static int last_button = 0;
-    int button_changed = left_button != last_button;
-    last_button = left_button;
+    static int last_buttons = 0;
+    int button_changed = buttons != last_buttons;
+    last_buttons = buttons;
 
     /* Movements in a row become one, but not those before and after a click:
      * it has to stay where it was made */
@@ -718,7 +782,7 @@ void desktop_mouse(int dx, int dy, int wheel, int left_button) {
         last->wheel += wheel;
         return;
     }
-    input_t i = {0, 0, 0, dx, dy, wheel, left_button, button_changed};
+    input_t i = {0, 0, keyboard_modifiers(), dx, dy, wheel, buttons, button_changed};
     add_input(&i);
 }
 
@@ -727,14 +791,14 @@ static int handle_input(void) {
     int any = 0;
     for (;;) {
         uint32_t flags = interrupts_off();
-        input_t  i;
+        input_t  i = {0};
         int found = input_head != input_tail;
         if (found) i = input[input_tail++ % INPUT_QUEUE];
         interrupts_restore(flags);
         if (!found) return any;
         any = 1;
         if (i.is_key) handle_key((char)i.key, i.modifiers);
-        else handle_mouse(i.dx, i.dy, i.wheel, i.left_button);
+        else handle_mouse(i.dx, i.dy, i.wheel, i.buttons, i.modifiers);
     }
 }
 

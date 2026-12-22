@@ -35,8 +35,9 @@ CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
 BLUE, GREY, RED = (0x2F, 0x6F, 0xDE), (0x5A, 0x64, 0x72), (0xD6, 0x45, 0x41)
 BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Notepad": (190, 752),
            "Clock": (260, 752), "Snake": (322, 752),
-           "Paint": (384, 752), "Settings": (458, 752)}
-FIRST_WINDOW = (560, 752)                        # its button in the taskbar
+           "Paint": (384, 752), "Settings": (458, 752),
+           "Calc": (528, 752)}
+FIRST_WINDOW = (590, 752)                        # its button in the taskbar
 
 # 64 x 48 pixels, red on the left and blue on the right
 NORMAL_JPEG = base64.b64decode(
@@ -63,6 +64,7 @@ BIG_TEXT = "".join("line %d of a big file\n" % i for i in range(1, 12001))
 KEYS = {
     " ": "spc", ".": "dot", ",": "comma", "/": "slash", "-": "minus",
     "+": "shift-equal", "*": "shift-8", "_": "shift-minus", "\n": "ret", "&": "shift-7",
+    "=": "equal", "%": "shift-5",
 }
 
 
@@ -680,14 +682,14 @@ def test_paint(vm):
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
-    for name in ("Files", "Notepad", "Clock", "Snake", "Paint", "Settings"):
+    for name in ("Files", "Notepad", "Clock", "Snake", "Paint", "Settings", "Calc"):
         vm.click(*BUTTONS[name])
         time.sleep(1)
     vm.click(*FIRST_WINDOW)                              # back to the terminal
     text = vm.run("tasks")
-    for name in ("files", "notepad", "clock", "snake", "paint", "settings"):
+    for name in ("files", "notepad", "clock", "snake", "paint", "settings", "calculator"):
         expect(text, name)
-    for _ in range(6):
+    for _ in range(7):
         vm.key("alt-tab")
         vm.key("alt-f4")
         time.sleep(0.5)
@@ -710,8 +712,8 @@ def test_files_app(vm):
     time.sleep(1)
     vm.key("backspace")                             # up, to /
     # "New folder". Each window opens a bit further down and to the right than the
-    # last one, but the seventh starts at the top again. This is the ninth.
-    vm.click(198, 122)
+    # last one, but the seventh starts at the top again. This is the tenth.
+    vm.click(226, 150)
     vm.type("made here\n")
     time.sleep(0.5)
     for name in ("ctrl-c", "ctrl-v", "f2"):         # a copy, "made here 2", with a new name
@@ -735,6 +737,74 @@ def test_files_app(vm):
     vm.wait_for("made here too +<DIR>")
     vm.type("goto /root\n")
     vm.wait_for("minios:/root> $")
+
+
+def test_trash(vm):
+    """Delete a full folder in Files, bring it back and delete it for good."""
+    long_name = "x" * 54 + ".txt"                  # fits in /t, but not in /trash
+    for command in ("mkd /t", "mkd /t/full", "mkd /t/full/deep", "new /t/" + long_name,
+                    "cpy /bin/hello /t/full/deep/hello"):
+        vm.run(command)
+    opened = 0
+
+    def in_files(directory, *actions):
+        nonlocal opened
+        x, y = 68 + 28 * opened, 76 + 28 * opened   # of the content
+        opened += 1
+        vm.type("files %s &\n" % directory)
+        vm.wait_for_color((x + 300, y - 12), BLUE)
+        time.sleep(0.3)
+        for action in actions:
+            if isinstance(action, int):
+                vm.click(x + action, y + 16)        # a button
+            else:
+                vm.key(action)
+            time.sleep(0.3)
+        vm.key("alt-f4")
+        vm.wait_for_color((300, 36), BLUE)
+        vm.type("\n")
+        vm.wait_for("files finished")
+        vm.type("goto /t\ndtree\ngoto /root\n")
+        text = vm.wait_for("Moved to: /root\n")
+        vm.wait_for(re.escape(PROMPT) + "$")
+        return text
+
+    assert "full" not in in_files("/t", "delete")
+    expect(vm.run("see /trash/.places"), "full/t/full\n")
+    vm.run("mkd /t/full")                           # its old name is taken now
+    text = in_files("/trash", 60)                   # "Restore"
+    assert re.search(r"full/\n.* full 2/\n.* deep/\n.* hello\n", text), text
+
+    text = in_files("/t", "down", "delete", "delete", "n")    # the long name needs a yes
+    assert "full 2" not in text and long_name in text, text
+    # /bin cannot be deleted. Then "Trash" and "Empty trash".
+    text = in_files("/t", "down", "delete", "y", "backspace", *["up"] * 4, "delete", "y",
+                    550, 370, "y")
+    assert "full/" in text and long_name not in text, text
+    expect(vm.run("see /trash/.places"), "not found")
+    vm.run("run /bin/hello")
+    assert "full 2" not in vm.run("laf")
+
+
+def test_calculator(vm):
+    """The results are copied into a terminal."""
+    def result(keys):
+        vm.click(*BUTTONS["Calc"])
+        time.sleep(0.6)
+        vm.type(keys)
+        vm.key("ctrl-c")
+        vm.key("alt-f4")
+        time.sleep(0.4)
+        vm.type("wrt ")
+        vm.key("ctrl-v")
+        vm.type("\n")
+        return vm.wait_for(r"wrt .*\n\n.*\n").splitlines()[-1]
+
+    for keys, wanted in (("2+3*4=", "14"), ("0.1+0.2=", "0.3"), ("1/3=", "0.33333333333"),
+                         ("200+10%=", "220"), ("5-*3=", "15"), ("1/3*3=", "1"),
+                         ("8-9=/4=", "-0.25")):
+        got = result(keys)
+        assert got == wanted, "%s gave %s, not %s" % (keys, got, wanted)
 
 
 def test_crashing_window(vm):
@@ -811,6 +881,9 @@ BAD_SETTINGS_TESTS = [test_bad_settings, test_power_off]
 PICTURE_TESTS = [test_pictures, test_wallpaper, test_power_off]
 PICTURE_KEPT_TESTS = [test_wallpaper_is_kept, test_power_off]
 PAINT_TESTS = [test_paint, test_power_off]
+TRASH_TESTS = [test_boot, test_trash, test_power_off]
+TRASH_IN_RAM_TESTS = [test_boot_without_disk, test_trash, test_power_off]
+CALCULATOR_TESTS = [test_boot_without_disk, test_calculator, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
@@ -940,11 +1013,20 @@ def main():
         def text_mode():
             return machine("text", TEXT_TESTS, kernel=kernel)
 
+        def trash():
+            return machine("trash", TRASH_TESTS, disk=new_disk(workdir, "trash.img", programs))
+
+        def trash_in_ram():
+            return machine("trash-in-ram", TRASH_IN_RAM_TESTS)
+
+        def calculator():
+            return machine("calculator", CALCULATOR_TESTS)
+
         def little_ram():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
-                  no_disk, text_mode, little_ram]
+                  trash, trash_in_ram, calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

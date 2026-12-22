@@ -90,6 +90,8 @@ int      get_settings(settings_t *settings);
 int      change_settings(const settings_t *settings, int save);
 void     zone_text(char *text, int zone);         /* e.g. "UTC+5:30", for a time_zone.
                                                     Needs up to 10 characters */
+int      get_screen(screen_info_t *screen);
+int      show_wallpaper(const uint32_t *pixels, int width, int height);   /* see picture.h */
 void     power_off(void);
 void     restart(void);
 

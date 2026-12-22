@@ -6,10 +6,11 @@
  *     + and -, wheel  larger, smaller
  *     0, 1            the whole picture, its real size
  *     R               turn it
+ *     D               show it behind the windows, on the desktop
  *     mouse           drag the picture to move it */
 
 #include "window.h"
-#include "image.h"
+#include "picture.h"
 
 #define WIDTH       window.surface.width
 #define HEIGHT      window.surface.height
@@ -32,13 +33,14 @@ static file_info_t *files = NULL;                /* the pictures in this directo
 static int          count = 0, current = -1;
 static image_t      image;                       /* pixels = NULL: none */
 static const char  *problem = "";
+static char         message[80] = "";             /* until the next key or click */
 
 static int scale, fits;                          /* fits = follow the window's size */
 static int left, top;                            /* of the view, in the scaled picture */
 static int dragging = 0, drag_x, drag_y;
 
-enum { PREVIOUS, NEXT, SMALLER, LARGER, FIT, REAL, TURN, BUTTONS };
-static const char *const labels[BUTTONS] = {"<", ">", "-", "+", "Fit", "100%", "Turn"};
+enum { PREVIOUS, NEXT, SMALLER, LARGER, FIT, REAL, TURN, DESKTOP, BUTTONS };
+static const char *const labels[BUTTONS] = {"<", ">", "-", "+", "Fit", "100%", "Turn", "Desktop"};
 
 static rect_t button(int index) {
     int x = 8;
@@ -109,20 +111,6 @@ static void fit(void) {
  * Drawing
  * -------------------------------------------------------------------------- */
 
-/* The average of some pixels */
-static uint32_t average(int x1, int x2, int y1, int y2) {
-    uint32_t red = 0, green = 0, blue = 0, pixels = (uint32_t)((x2 - x1) * (y2 - y1));
-    for (int y = y1; y < y2; y++) {
-        const uint32_t *p = image.pixels + y * image.width;
-        for (int x = x1; x < x2; x++) {
-            red   += p[x] >> 16;
-            green += p[x] >> 8 & 0xFF;
-            blue  += p[x] & 0xFF;
-        }
-    }
-    return red / pixels << 16 | green / pixels << 8 | blue / pixels;
-}
-
 /* Which pixels of the picture belong to this one of the scaled picture? */
 static void source(int at, int size, int *from, int *to) {
     *from = at * ONE / scale;
@@ -152,7 +140,7 @@ static void draw_picture(const surface_t *s) {
             const uint32_t *pixels = image.pixels + y1 * image.width;
             for (int x = first; x < last; x++) row[x] = pixels[from[x]];
         } else {
-            for (int x = first; x < last; x++) row[x] = average(from[x], to[x], y1, y2);
+            for (int x = first; x < last; x++) row[x] = image_average(&image, from[x], to[x], y1, y2);
         }
     }
 }
@@ -190,7 +178,7 @@ static void draw(void) {
         add_number(text, current + 1, " of ");
         add_number(text, count, "");
     }
-    draw_status(text);
+    draw_status(message[0] ? message : text);
     window_show(&window);
 }
 
@@ -198,7 +186,6 @@ static void draw(void) {
  * Files
  * -------------------------------------------------------------------------- */
 static void load(void) {
-    uint8_t *data;
     free(image.pixels);
     image.pixels = NULL;
     dragging = left = top = 0;
@@ -211,17 +198,7 @@ static void load(void) {
     draw_status(text);
     window_show_part(&window, rect(0, HEIGHT - STATUS, WIDTH, STATUS));
 
-    int size = load_file(files[current].name, (char **)&data);
-    if (size < 0) {
-        problem = error_text(size);
-        return;
-    }
-    int result = image_read(data, (size_t)size, &image);
-    free(data);
-    problem = result == IMAGE_NO_MEMORY ? "Not enough memory for this picture. It needs a machine with more RAM."
-            : result == IMAGE_SPECIAL   ? "This variant of the format is not supported."
-            : result == IMAGE_DAMAGED   ? "This picture is damaged."
-                                        : "This is not a PNG, JPEG or BMP picture.";
+    problem = picture_load(files[current].name, &image);
     fit();
 }
 
@@ -249,6 +226,12 @@ static void go(int step) {
 /* --------------------------------------------------------------------------
  * Events
  * -------------------------------------------------------------------------- */
+static void use_on_desktop(void) {
+    int result = wallpaper_use(&image, 1);
+    strcpy(message, result < 0 ? "Not kept: " : "This is on the desktop now. Settings can remove it.");
+    if (result < 0) strcat(message, error_text(result));
+}
+
 static void press_button(int index) {
     int x = WIDTH / 2, y = VIEW_HEIGHT / 2;
     if (index == PREVIOUS) go(-1);
@@ -260,6 +243,7 @@ static void press_button(int index) {
     if (index == TURN && image.pixels) {
         if (image_rotate(&image) == 0) fit();
     }
+    if (index == DESKTOP && image.pixels) use_on_desktop();
 }
 
 static void press_key(int key) {
@@ -270,9 +254,11 @@ static void press_key(int key) {
     if (key == '0') press_button(FIT);
     if (key == '1') press_button(REAL);
     if (key == 'r' || key == 'R') press_button(TURN);
+    if (key == 'd' || key == 'D') press_button(DESKTOP);
 }
 
 static void handle(const event_t *e) {
+    if (e->type == EVENT_KEY || e->type == EVENT_MOUSE_DOWN) message[0] = '\0';
     switch (e->type) {
         case EVENT_CLOSE:
             exit(0);
@@ -332,7 +318,7 @@ int main(int argc, char **argv) {
         printf("pictures: %s.\n", error_text(result));
         return 1;
     }
-    window_resizable(&window, 420, 200);
+    window_resizable(&window, 500, 200);
     draw();                                      /* loading can take a moment */
     load();
 

@@ -209,6 +209,20 @@ static int sys_window_draw(int id, uint32_t pixels, uint32_t area) {
     return window_draw(id, (const uint32_t *)pixels, *(const rect_t *)area);
 }
 
+static int sys_screen(uint32_t info) {
+    if (!writable(info, sizeof(screen_info_t))) return ERR_FAILED;
+    return desktop_screen((screen_info_t *)info);
+}
+
+static int sys_wallpaper(uint32_t pixels, int width, int height) {
+    screen_info_t info;
+    int result = desktop_screen(&info);
+    if (result < 0 || !pixels) return result < 0 ? result : desktop_wallpaper(0);
+    if (width != info.width || height != info.height ||
+        !readable(pixels, (uint32_t)(width * height) * sizeof(uint32_t))) return ERR_FAILED;
+    return desktop_wallpaper((const uint32_t *)pixels);
+}
+
 static int sys_window_event(uint32_t event, int timeout) {
     if (!writable(event, sizeof(event_t))) return ERR_FAILED;
     return window_next_event((event_t *)event, timeout);
@@ -299,6 +313,8 @@ static int system_call(const registers_t *r) {
             settings_t wanted = *(const settings_t *)r->ebx;
             return settings_change(&wanted, r->ecx != 0);
         }
+        case SYS_SCREEN:       return sys_screen(r->ebx);
+        case SYS_WALLPAPER:    return sys_wallpaper(r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_TERMINAL:     return sys_terminal(r->ebx);
 
         case SYS_TIME:

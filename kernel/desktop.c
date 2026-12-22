@@ -8,6 +8,7 @@
  * ============================================================================ */
 
 #include "../include/desktop.h"
+#include "../include/filesystem.h"
 #include "../include/gfx.h"
 #include "../include/idt.h"
 #include "../include/keys.h"
@@ -25,6 +26,7 @@
 #define RESTART_TICKS  (TIMER_HZ / 2)
 #define MINIMUM_KB     2048              /* RAM to leave for programs */
 #define SCROLL_LINES   3
+#define WALLPAPER_FILE "/wallpaper.bmp"  /* see user/picture.h */
 
 #define COLOR_TOP      settings.background_top
 #define COLOR_BOTTOM   settings.background_bottom
@@ -75,6 +77,50 @@ void desktop_redraw(rect_t area) {
 
 void desktop_terminal_changed(void) { set_changed(); }
 void desktop_task_ended(void)       { set_changed(); }
+
+/* --------------------------------------------------------------------------
+ * The picture behind the windows
+ * -------------------------------------------------------------------------- */
+static uint32_t *wallpaper = 0;
+static int       wallpaper_on = 0;
+
+static uint32_t screen_pages(void) {
+    uint32_t bytes = (uint32_t)(screen.width * screen.height) * sizeof(uint32_t);
+    return (bytes + PAGE_SIZE - 1) / PAGE_SIZE;
+}
+
+int desktop_screen(screen_info_t *info) {
+    if (!running) return ERR_NO_GRAPHICS;
+    info->width  = screen.width;
+    info->height = screen.height;
+    info->has_wallpaper = wallpaper_on;
+    return 0;
+}
+
+int desktop_wallpaper(const uint32_t *pixels) {
+    uint32_t pages = screen_pages();
+    uint32_t flags = interrupts_off();   /* two programs could try at once */
+    if (pixels && !wallpaper && pmm_free_kb() >= MINIMUM_KB + pages * (PAGE_SIZE / 1024)) {
+        wallpaper = pmm_alloc_pages(pages);
+    }
+    int result = pixels && !wallpaper ? ERR_NO_MEMORY : 0;
+    if (result == 0) {
+        wallpaper_on = pixels != 0;
+        if (pixels) memcpy(wallpaper, pixels, (size_t)(screen.width * screen.height) * sizeof(uint32_t));
+    }
+    interrupts_restore(flags);
+    desktop_redraw(rect(0, 0, screen.width, screen.height));
+    return result;
+}
+
+/* Only the main loop may do this, because it could be drawing it */
+static void release_wallpaper(void) {
+    uint32_t  flags = interrupts_off();
+    uint32_t *unused = wallpaper_on ? 0 : wallpaper;
+    if (unused) wallpaper = 0;
+    interrupts_restore(flags);
+    if (unused) pmm_free_pages(unused, screen_pages());
+}
 
 /* --------------------------------------------------------------------------
  * The taskbar
@@ -236,6 +282,12 @@ static int blend(int from, int to, int at, int of) {
 static void draw_background(void) {
     int bottom = screen.height;
     for (int y = screen.clip.y; y < screen.clip.y + screen.clip.height; y++) {
+        if (wallpaper_on) {
+            int start = y * screen.width + screen.clip.x;
+            memcpy(screen.pixels + start, wallpaper + start,
+                   (size_t)screen.clip.width * sizeof(uint32_t));
+            continue;
+        }
         int red   = blend((int)(COLOR_TOP >> 16), (int)(COLOR_BOTTOM >> 16), y, bottom);
         int green = blend(COLOR_TOP >> 8 & 0xFF, COLOR_BOTTOM >> 8 & 0xFF, y, bottom);
         int blue  = blend(COLOR_TOP & 0xFF, COLOR_BOTTOM & 0xFF, y, bottom);
@@ -705,11 +757,14 @@ void desktop_run(void) {
         return;
     }
 
+    if (fs_size(WALLPAPER_FILE) > 0) program_start_builtin("wallpaper");
+
     uint32_t last_frame = 0, last_second = 0;
     while (running) {
         int input_handled = handle_input();
         collect_tasks();
         look_after_terminals();
+        release_wallpaper();
 
         uint32_t now = timer_get_ticks();
         if (now - last_second >= TIMER_HZ || !clock_text[0]) {

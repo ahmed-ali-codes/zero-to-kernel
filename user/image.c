@@ -1144,3 +1144,99 @@ int image_read(const uint8_t *data, size_t size, image_t *image) {
     }
     return error;
 }
+
+/* --------------------------------------------------------------------------
+ * Using them
+ * -------------------------------------------------------------------------- */
+uint32_t image_average(const image_t *image, int x1, int x2, int y1, int y2) {
+    uint32_t red = 0, green = 0, blue = 0, pixels = (uint32_t)((x2 - x1) * (y2 - y1));
+    for (int y = y1; y < y2; y++) {
+        const uint32_t *p = image->pixels + y * image->width;
+        for (int x = x1; x < x2; x++) {
+            red   += p[x] >> 16;
+            green += p[x] >> 8 & 0xFF;
+            blue  += p[x] & 0xFF;
+        }
+    }
+    return red / pixels << 16 | green / pixels << 8 | blue / pixels;
+}
+
+/* `part` of 256 parts of `b`, the rest of `a` */
+static uint32_t mix(uint32_t a, uint32_t b, uint32_t part) {
+    uint32_t red_blue = ((a & 0xFF00FF) * (256 - part) + (b & 0xFF00FF) * part) >> 8 & 0xFF00FF;
+    uint32_t green    = ((a & 0x00FF00) * (256 - part) + (b & 0x00FF00) * part) >> 8 & 0x00FF00;
+    return red_blue | green;
+}
+
+/* Between the pixels around (x, y), which are times 256 */
+static uint32_t between(const image_t *image, uint32_t x, uint32_t y) {
+    const uint32_t *p = image->pixels + (int)(y / 256) * image->width + x / 256;
+    int right = (int)(x / 256) + 1 < image->width ? 1 : 0;
+    int below = (int)(y / 256) + 1 < image->height ? image->width : 0;
+    return mix(mix(p[0], p[right], x % 256), mix(p[below], p[below + right], x % 256), y % 256);
+}
+
+uint32_t *image_cover(const image_t *image, int width, int height) {
+    uint32_t *pixels = malloc((size_t)width * (size_t)height * sizeof(uint32_t));
+    if (!pixels) return NULL;
+
+    /* The largest part of the picture with the wanted proportions */
+    uint32_t w = (uint32_t)image->width, h = (uint32_t)image->height;
+    uint32_t to_w = (uint32_t)width, to_h = (uint32_t)height;
+    if (w * to_h > h * to_w) w = h * to_w / to_h;
+    else h = w * to_h / to_w;
+    if (!w) w = 1;
+    if (!h) h = 1;
+    uint32_t left = ((uint32_t)image->width - w) / 2, top = ((uint32_t)image->height - h) / 2;
+
+    uint32_t *to = pixels;
+    for (uint32_t y = 0; y < to_h; y++) {
+        uint32_t y1 = y * h / to_h, y2 = (y + 1) * h / to_h;
+        for (uint32_t x = 0; x < to_w; x++) {
+            if (w < to_w) {
+                *to++ = between(image, left * 256 + x * w * 256 / to_w, top * 256 + y * h * 256 / to_h);
+                continue;
+            }
+            uint32_t x1 = x * w / to_w, x2 = (x + 1) * w / to_w;
+            *to++ = image_average(image, (int)(left + x1), (int)(left + x2), (int)(top + y1),
+                                  (int)(top + (y2 > y1 ? y2 : y1 + 1)));
+        }
+    }
+    return pixels;
+}
+
+#define BMP_HEADER 54
+
+static void put_little32(uint8_t *p, uint32_t value) {
+    for (int i = 0; i < 4; i++) p[i] = (uint8_t)(value >> (8 * i));
+}
+
+uint8_t *image_to_bmp(const uint32_t *pixels, int width, int height, size_t *size) {
+    size_t   row  = ((size_t)width * 3 + 3) / 4 * 4;
+    uint8_t *data = malloc(BMP_HEADER + row * (size_t)height);
+    if (!data) return NULL;
+    *size = BMP_HEADER + row * (size_t)height;
+    memset(data, 0, BMP_HEADER);
+    data[0] = 'B';
+    data[1] = 'M';
+    put_little32(data + 2, *size);
+    put_little32(data + 10, BMP_HEADER);
+    put_little32(data + 14, 40);                 /* size of the second header */
+    put_little32(data + 18, (uint32_t)width);
+    put_little32(data + 22, (uint32_t)height);
+    data[26] = 1;
+    data[28] = 24;                               /* bits per pixel */
+    put_little32(data + 34, row * (size_t)height);
+
+    for (int y = 0; y < height; y++) {           /* the last row comes first */
+        const uint32_t *from = pixels + (height - 1 - y) * width;
+        uint8_t *to = data + BMP_HEADER + (size_t)y * row;
+        for (int x = 0; x < width; x++) {
+            *to++ = (uint8_t)from[x];
+            *to++ = (uint8_t)(from[x] >> 8);
+            *to++ = (uint8_t)(from[x] >> 16);
+        }
+        for (size_t i = (size_t)width * 3; i < row; i++) *to++ = 0;
+    }
+    return data;
+}

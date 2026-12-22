@@ -115,6 +115,11 @@
 #define SYS_CHANGE        41   /* (settings_t *, save)      use these; save = 1
                                                             keeps them after a
                                                             restart            */
+#define SYS_SCREEN        42   /* (screen_info_t *)                            */
+#define SYS_WALLPAPER     43   /* (pixels, width, height)   a picture behind the
+                                                            windows, exactly as
+                                                            large as the screen;
+                                                            pixels = 0: none   */
 
 #define POWER_OFF      0
 #define POWER_RESTART  1
@@ -205,6 +210,11 @@ typedef struct {
 } settings_t;
 
 #define SETTINGS_DEFAULT  {70, 0, 0x1B2A41, 0x3F6B7D, 0x2F6FDE}
+
+typedef struct {
+    int width, height;
+    int has_wallpaper;
+} screen_info_t;
 
 typedef struct {
     uint32_t ram_kb, ram_free_kb;

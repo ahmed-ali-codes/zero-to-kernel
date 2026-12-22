@@ -152,6 +152,12 @@ int read_line(char *buffer, size_t size) {
     return (int)length;
 }
 
+int get_screen(screen_info_t *screen) { return CALL(SYS_SCREEN, screen, 0, 0, 0); }
+
+int show_wallpaper(const uint32_t *pixels, int width, int height) {
+    return CALL(SYS_WALLPAPER, pixels, width, height, 0);
+}
+
 static char small_letter(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
 
 int has_ending(const char *name, const char *ending) {

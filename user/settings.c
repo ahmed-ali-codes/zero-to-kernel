@@ -3,6 +3,7 @@
  * With the keyboard: up and down choose a line, left and right change it. */
 
 #include "window.h"
+#include "picture.h"
 
 #define WIDTH       480
 #define HEIGHT      366
@@ -21,6 +22,7 @@
 static window_t   window;
 static settings_t now;
 static int        has_sound;
+static int        has_picture;                 /* behind the windows */
 static int        sliding = 0;                 /* the volume is being dragged */
 static int        error   = 0;                 /* from the last change */
 
@@ -146,11 +148,11 @@ static void draw(void) {
     draw_volume(s);
     draw_zone(s);
 
-    draw_heading(s, DESKTOP, "Desktop colour");
+    draw_heading(s, DESKTOP, has_picture ? "Desktop colour (removes the picture)" : "Desktop colour");
     draw_heading(s, WINDOWS, "Window colour");
     for (int i = 0; i < CHOICES; i++) {
         draw_swatch(s, swatch(DESKTOP, i), backgrounds[i].top, backgrounds[i].bottom,
-                    now.background_top == backgrounds[i].top &&
+                    !has_picture && now.background_top == backgrounds[i].top &&
                     now.background_bottom == backgrounds[i].bottom);
         draw_swatch(s, swatch(WINDOWS, i), accents[i], accents[i], now.accent == accents[i]);
     }
@@ -168,6 +170,12 @@ static void draw(void) {
  * Changing
  * -------------------------------------------------------------------------- */
 static void use(int save) { error = change_settings(&now, save); }
+
+static void remove_picture(void) {
+    if (!has_picture) return;
+    int result = wallpaper_remove();
+    if (result < 0) error = result;
+}
 
 static void step_zone(int direction) {
     if (direction > 0) {
@@ -202,15 +210,17 @@ static void choose(int which, int index) {
         now.background_bottom = backgrounds[index].bottom;
     }
     use(1);
+    if (which == DESKTOP) remove_picture();
 }
 
 static int chosen(int which) {
+    if (which == DESKTOP && has_picture) return -1;
     for (int i = 0; i < CHOICES; i++) {
         if (which == WINDOWS ? now.accent == accents[i]
                              : now.background_top == backgrounds[i].top &&
                                now.background_bottom == backgrounds[i].bottom) return i;
     }
-    return -1;                                 /* set by hand in the file */
+    return -1;                                 /* a picture, or set by hand in the file */
 }
 
 static void press_key(int key) {
@@ -248,6 +258,7 @@ static void click(int x, int y) {
         static const settings_t initial = SETTINGS_DEFAULT;
         now = initial;
         use(1);
+        remove_picture();
     }
 }
 
@@ -260,7 +271,10 @@ int main(void) {
     has_sound = volume(-1) >= 0;
     for (;;) {
         event_t event;
+        screen_info_t screen = {0, 0, 0};
         if (!sliding) get_settings(&now);      /* another program may change them */
+        get_screen(&screen);
+        has_picture = screen.has_wallpaper;
         draw();
         result = next_event(&event, REFRESH_MS);
         while (result > 0 && event.type == EVENT_MOUSE_MOVE && !sliding) {

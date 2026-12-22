@@ -11,6 +11,7 @@
 #define DESKTOP_H
 
 #include "draw.h"
+#include "syscall.h"     /* screen_info_t */
 #include "terminal.h"
 
 /* Show the desktop with one terminal and handle everything that happens there.
@@ -36,6 +37,13 @@ void desktop_notice(const char *text);
 /* Open a terminal window. Its shell first runs `command`, which may be "".
  * Returns 0 or an error. */
 int  desktop_open_terminal(const char *command);
+
+/* The size of the screen. Returns 0, or an error without a desktop. */
+int  desktop_screen(screen_info_t *info);
+
+/* Show these pixels behind the windows; there have to be as many as on the
+ * screen. 0 = the colours from the settings. Returns 0 or an error. */
+int  desktop_wallpaper(const uint32_t *pixels);
 
 /* A window is gone: forget about dragging or clicking it */
 void desktop_forget(const void *window);

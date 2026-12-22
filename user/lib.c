@@ -315,13 +315,16 @@ int paste_text(char **text) {
 /* --------------------------------------------------------------------------
  * Files
  * -------------------------------------------------------------------------- */
+/* The kernel puts the arguments one after another, with a '\0' in place of each
+ * space. So all spaces can be restored, also several in a row. */
 void join_arguments(int argc, char **argv, int first, char *path) {
     path[0] = '\0';
-    for (int i = first; i < argc; i++) {
-        if (strlen(path) + strlen(argv[i]) + 2 > PATH_MAX) break;
-        if (i > first) strcat(path, " ");
-        strcat(path, argv[i]);
-    }
+    if (first >= argc) return;
+    const char *start = argv[first], *end = argv[argc - 1] + strlen(argv[argc - 1]);
+    size_t length = (size_t)(end - start);
+    if (length > PATH_MAX - 1) length = PATH_MAX - 1;
+    for (size_t i = 0; i < length; i++) path[i] = start[i] ? start[i] : ' ';
+    path[length] = '\0';
 }
 
 int is_directory(const char *path) {

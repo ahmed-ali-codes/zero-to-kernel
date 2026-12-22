@@ -245,6 +245,7 @@ From [user/lib.h](user/lib.h):
 | `start_program(path, line)`, `wait_for(id, result)`, `kill(id)` | Other programs |
 | `get_time(time)`, `get_system(info)` | Date and time, memory and disk |
 | `get_settings(&settings)`, `change_settings(&settings, save)` | Volume, time zone and colours |
+| `get_screen(&screen)`, `show_wallpaper(pixels, width, height)` | Size of the screen, picture behind the windows |
 | `copy_text(...)`, `paste_text(...)` | The clipboard |
 | `beep(frequency, ms)`, `play(samples, frames)` | Sound; the program can go on while it is played |
 | `volume(percent)` | Set the volume; `-1` only returns it |

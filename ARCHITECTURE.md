@@ -121,6 +121,7 @@ sequenceDiagram
 - MiniOS expects UTC and adds the time zone from the settings.
 
 ### 5.6. Power Off
+- Restarts through the keyboard controller; if that does nothing, with a triple fault.
 - Writes the ACPI soft-off value to the port used by QEMU (`0x604`), then the one used by VirtualBox (`0x4004`).
 - If neither works, the CPU is halted with a message.
 
@@ -175,4 +176,6 @@ Saving writes the new contents to free space first and then switches the file ov
 - **Closing**: a program gets an event and decides itself. If it has not read that event when the close button is clicked again, it is stopped. Closing a terminal stops all programs in it.
 - **Settings** ([settings.c](kernel/settings.c)): volume, time zone and colours. The kernel reads them from `/settings.txt` at boot and writes them there when the Settings app changes them. The file is plain text; lines that make no sense are ignored.
 - **Pictures** ([user/image.c](user/image.c)): reads PNG, JPEG and BMP in the program, not in the kernel, so a damaged file can only crash the viewer. Pictures over 2 million pixels are averaged down while they are read.
+- **Desktop background**: a program scales the picture to the size of the screen, gives the pixels to the kernel and saves them as `/wallpaper.bmp`. At boot, the desktop starts `/bin/wallpaper`, which reads that file again. The kernel never reads picture files.
+- **Paint** ([user/paint.c](user/paint.c)): keeps a second copy of the picture. When the mouse button is released, the pixels that changed are taken from there and stored, so each step can be undone.
 - **Little RAM**: if the desktop would leave less than 2 MB for programs, a single full-screen terminal is used instead.

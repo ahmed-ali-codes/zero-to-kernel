@@ -8,9 +8,12 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 
 ### Added
 - Desktop in 1024x768: windows you can move, resize, minimize and close, taskbar, mouse pointer, Alt+Tab and Alt+F4.
-- Apps: Terminal, Files, Notepad, Clock, Snake, Settings and Pictures.
+- Apps: Terminal, Files, Notepad, Clock, Snake, Paint, Settings and Pictures.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.
+- Any picture can be the desktop background.
+- Paint: draw, undo, redo and save pictures.
+- Tested in VirtualBox.
 - Copy and paste: select text in a terminal with the mouse, Ctrl+C and Ctrl+V.
 - Notepad: text editor in a window, with undo and mouse selection.
 - Sound on AC'97 cards: `play` for WAV files, `volume`, and sounds in Snake.
@@ -42,6 +45,8 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - MiniEdit keeps your text and asks what to do if a file cannot be saved.
 
 ### Fixed
+- `rst` restarts VirtualBox machines; before, they stopped with an error.
+- Serial output is complete in VirtualBox.
 - Numpad Enter and Numpad `/` work.
 - Caps Lock now affects letters only; digits and symbols are unchanged.
 - `calc`, `todo add` and `notes view` no longer write past their buffers on long input.

@@ -36,15 +36,16 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Bootloader | GRUB 2 (Multiboot spec) |
 | Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
 | Desktop | Windows you can move, resize, minimize and close, taskbar with clock, mouse pointer, up to 16 windows |
-| Apps | Terminal, Files, Notepad, Clock, Snake, Settings, Pictures |
+| Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
-| Pictures | PNG, JPEG and BMP, with zoom |
+| Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
+| Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
 | Sound | AC'97 sound card, several programs at a time; plays WAV files |
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 42 system calls, sources in `user/`; they can open windows |
+| Programs | ELF files loaded from `/bin`, 44 system calls, sources in `user/`; they can open windows |
 | Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
@@ -158,7 +159,21 @@ Copy a picture to MiniOS while it is closed, then double-click it in Files or ty
 mcopy -i disk/minios.img docs/desktop.png ::/root/
 ```
 
-The arrow keys show the next picture in the same directory. `+`, `-` and the mouse wheel zoom, dragging moves the picture, `0` fits it to the window and `R` turns it. Large photos are made smaller while they are read. "Progressive" JPEG and interlaced PNG files need more memory: about 40 to 50 MB for 12 megapixels, so start MiniOS with `RAM=128M` for those.
+The arrow keys show the next picture in the same directory. `+`, `-` and the mouse wheel zoom, dragging moves the picture, `0` fits it to the window and `R` turns it. `D` (or the button "Desktop") shows it behind the windows, also after a restart; choosing a desktop colour in Settings removes it. `P` opens it in Paint. Large photos are made smaller while they are read. "Progressive" JPEG and interlaced PNG files need more memory: about 40 to 50 MB for 12 megapixels, so start MiniOS with `RAM=128M` for those.
+
+### Paint
+
+Choose a tool, a size and a colour on the left and draw with the mouse. "Solid" fills boxes and ovals. "Pick" takes a colour from the picture.
+
+| Keys | |
+|---|---|
+| `Ctrl+N`, `Ctrl+O`, `Ctrl+S` | new, open, save |
+| `Ctrl+Z`, `Ctrl+Y` | undo, redo |
+| `P` `L` `B` `O` `F` `E` `I` | pencil, line, box, oval, fill, eraser, pick |
+| `+`, `-`, `S` | size, solid |
+| arrow keys, wheel | move a picture that is larger than the window |
+
+A new picture is as large as the window. Pictures are always saved as BMP; a PNG or JPEG gets a new name.
 
 ### Sound
 
@@ -188,13 +203,29 @@ mcopy -i disk/minios.img notes.txt ::/root/
 
 ### VirtualBox
 
-Not tested yet. VirtualBox needs the disk in its own format:
+Tested with VirtualBox 7.0.16 on Ubuntu, with VirtualBox interpreting the CPU in software. Not tested yet: hardware virtualization (the normal case) and the VirtualBox window itself.
+
+VirtualBox needs the disk in its own format:
 
 ```bash
 VBoxManage convertfromraw disk/minios.img minios.vdi --format VDI
 ```
 
-Create a VM of type "Other/Unknown (32-bit)", attach `minios.vdi` to the **IDE** controller as primary master and `iso/minios.iso` as the CD drive, and boot from the CD. The mouse must be set to PS/2 (System > Motherboard > Pointing Device). For sound, choose the audio controller "ICH AC97".
+These commands create the VM:
+
+```bash
+VBoxManage createvm --name MiniOS --ostype Other --register
+VBoxManage modifyvm MiniOS --memory 64 --vram 16 --boot1 dvd --mouse ps2 --keyboard ps2 --rtc-use-utc on --audio-enabled on --audio-out on --audio-controller ac97
+VBoxManage storagectl MiniOS --name IDE --add ide
+VBoxManage storageattach MiniOS --storagectl IDE --port 0 --device 0 --type hdd --medium minios.vdi
+VBoxManage storageattach MiniOS --storagectl IDE --port 1 --device 0 --type dvddrive --medium iso/minios.iso
+```
+
+```bash
+VBoxManage startvm MiniOS
+```
+
+If you create it by hand instead: type "Other/Unknown (32-bit)", both drives on the **IDE** controller, pointing device "PS/2 Mouse", audio controller "ICH AC97". Files you save stay in `minios.vdi`, not in `disk/minios.img`.
 
 ### 3. Manual tool verification
 
@@ -272,6 +303,8 @@ play [file]   — play a WAV file, or a short tune
 volume [0-100]— show or set the volume
 settings      — volume, time zone and colours
 pictures [f]  — picture viewer
+paint [f]     — draw pictures
+wallpaper [f] — desktop picture; "off" removes it
 disk          — where files are stored, size and free space
 dtree         — prints nested folder hierarchy visual tree
 ref [cmd]     — show help for one command
@@ -331,6 +364,8 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `clock` | Clock and date (window) |
 | `settings` | Volume, time zone and colours (window) |
 | `pictures [file]` | Shows PNG, JPEG and BMP pictures (window) |
+| `paint [file]` | Draws pictures (window) |
+| `wallpaper [file]`, `wallpaper off` | Picture behind the windows |
 | `snake` | Snake game (window) |
 | `shell`, `edit` | The shell and MiniEdit are programs, too |
 | `crash [how]` | Crashes on purpose; shows that memory protection works |

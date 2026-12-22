@@ -139,4 +139,7 @@ Files must still be there after `bye` and another `make run`.
 33. In Notepad, find a word that is there several times, and one that is not.
 34. In Files, select a folder and press Ctrl+I: size and number of files must be right.
 35. Type a long line in a terminal, make the window narrower and wider, then go on typing.
-36. In VirtualBox: `rst` must restart and `bye` must power off.
+36. In Notepad, replace a word everywhere (Ctrl+H, Ctrl+A), then undo and redo that.
+37. Select several icons on the desktop and press Ctrl+I.
+38. Run some commands, restart, and press the up arrow.
+39. In VirtualBox: `rst` must restart and `bye` must power off.

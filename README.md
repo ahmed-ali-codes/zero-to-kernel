@@ -151,7 +151,8 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Switch windows with a click or Alt+Tab.
 - Scroll a terminal with the mouse wheel.
 - In a terminal, select text with the mouse. Ctrl+C copies it and Ctrl+V pastes. Without a selection, Ctrl+C stops the running program.
-- In Notepad: Ctrl+C, X, V, A, Z, S, O, N and F, or the buttons at the top. Select with the mouse or Shift+arrows. Ctrl+F finds text: Enter goes to the next place, the up arrow to the one before.
+- In Notepad: Ctrl+C, X, V, A, Z, Y, S, O, N, F and H, or the buttons at the top. Select with the mouse or Shift+arrows.
+- Ctrl+F in Notepad finds text: Enter goes to the next place, the up arrow to the one before. Ctrl+H replaces it: Enter this one, the down arrow skips it, Ctrl+A replaces all.
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
@@ -162,7 +163,7 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Select several icons by drawing a frame around them, or with Ctrl+click. Drag them together, or delete them with the right-click menu.
 - To undo a move, copy, rename, delete or new folder, press Ctrl+Z in Files, or click the desktop background first and then press Ctrl+Z. It also works from the right-click menus and with `undo` in a terminal. The last 20 changes are kept until you restart. Ctrl+Y (or `redo`) does it again.
 - In Files, click "Name", "Modified" or "Size" above the list to sort by it. A second click turns the order around.
-- In Files, Ctrl+I or "Properties" in the right-click menu shows the size of files and of whole folders, and what is in them.
+- In Files and for icons on the desktop, Ctrl+I or "Properties" in the right-click menu shows the size of files and of whole folders, and what is in them.
 - In a terminal, the Tab key completes commands, programs and names. If several fit, it lists them.
 - Copying something large shows its progress. "Cancel" or Escape stops it; no half-copied file is left.
 - Closing a terminal with unsaved work in `edit` asks first.
@@ -318,7 +319,8 @@ date          — show the current date and time
 alive         — show CPU uptime
 calc [expr]   — mathematical calculator (+, -, *, /)
 color [color] — change terminal font color (red, green, blue, yellow, etc.)
-history       — show last 10 commands run
+history       — show the last commands; they are kept after a restart
+history clear — forget them
 todo [opts]   — list, add, complete, or clear todo list items
 passgen [len] — generate random password strings
 notes [opts]  — write, list, or view notes

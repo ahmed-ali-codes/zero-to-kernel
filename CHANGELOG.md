@@ -27,6 +27,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - The Tab key completes commands and names in the terminal.
 - Notepad finds text with Ctrl+F.
 - Files shows the properties of files and folders, with the size of everything in them.
+- Icons on the desktop have properties, too.
+- Notepad can redo and replace text.
+- The command history is kept after a restart. `history clear` deletes it.
 - Long lines in a terminal wrap again when its window gets wider or narrower.
 - Progress and a Cancel button while copying large files.
 - Warning before a terminal with unsaved work is closed.

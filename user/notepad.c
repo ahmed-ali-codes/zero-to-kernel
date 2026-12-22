@@ -4,8 +4,9 @@
  * The text is one block of memory. replace() makes every change, so that
  * there is only one place that has to remember how to undo it.
  *
- * Keys: Ctrl+N new, O open, S save, Z undo, X cut, C copy, V paste, A select
- * all, F find. Shift with the arrow keys selects, and so does dragging the mouse.
+ * Keys: Ctrl+N new, O open, S save, Z undo, Y redo, X cut, C copy, V paste,
+ * A select all, F find, H replace. Shift with the arrow keys selects, and so does
+ * dragging the mouse.
  * ============================================================================ */
 
 #include "../include/menu.h"
@@ -152,24 +153,27 @@ static void show_cursor(void) {
  * -------------------------------------------------------------------------- */
 typedef struct {
     int   at;
-    int   added;                             /* characters to take out again */
-    char *removed;                           /* what stood there before */
-    int   removed_length;
+    int   there;                             /* characters that are there now */
+    char *other;                             /* what undo or redo puts there */
+    int   other_length;
 } change_t;
 
 static change_t changes[UNDO_MAX];
-static int      change_count = 0;
+static int      change_count = 0;            /* redo starts here */
+static int      change_total = 0;
 static int      saved_at = 0;                /* change_count when saved, or -1 */
 
 static void forget_change(int index) {
-    free(changes[index].removed);
-    for (int i = index; i < change_count - 1; i++) changes[i] = changes[i + 1];
+    free(changes[index].other);
+    for (int i = index; i < change_total - 1; i++) changes[i] = changes[i + 1];
+    change_total--;
+    if (index >= change_count) return;
     change_count--;
     if (saved_at >= 0) saved_at--;           /* -1: that state is out of reach */
 }
 
 static void forget_changes(void) {
-    while (change_count) forget_change(change_count - 1);
+    while (change_total) forget_change(change_total - 1);
     saved_at = 0;
 }
 
@@ -219,31 +223,58 @@ static void replace(int at, int remove, const char *insert, int count) {
         return;
     }
 
+    while (change_total > change_count) forget_change(change_total - 1);
     if (saved_at > change_count) saved_at = -1;       /* undone, now out of reach */
 
     /* Letters typed one after another are undone together, word by word */
     change_t *last = change_count ? &changes[change_count - 1] : NULL;
     int typed = count == 1 && !remove && insert[0] != ' ' && insert[0] != '\n';
-    if (typed && last && last->added && last->at + last->added == at && saved_at != change_count) {
-        last->added++;
+    if (typed && last && last->there && last->at + last->there == at && saved_at != change_count) {
+        last->there++;
     } else {
         if (change_count == UNDO_MAX) forget_change(0);
         changes[change_count++] = (change_t){at, count, removed, remove};
+        change_total = change_count;
     }
     modified = 1;
     cursor = anchor = at + count;
     find_rows();
 }
 
-static void undo(void) {
-    if (!change_count) return;
-    change_t *c = &changes[change_count - 1];
-    if (swap_text(c->at, c->added, c->removed_length ? c->removed : "", c->removed_length) < 0) return;
-    cursor = anchor = c->at + c->removed_length;
-    free(c->removed);
-    change_count--;
-    modified = change_count != saved_at;
+/* Undo a change, or do it again: what is there and the other text change places.
+ * Returns 0, or -1 without changing anything if there is no memory. */
+static int turn(change_t *c) {
+    char *now = NULL;
+    int   now_length = c->there;
+    if (now_length) {
+        now = malloc((size_t)now_length);
+        if (!now) {
+            say("Not changed", ERR_NO_MEMORY);
+            return -1;
+        }
+        memcpy(now, text + c->at, (size_t)now_length);
+    }
+    if (swap_text(c->at, now_length, c->other ? c->other : "", c->other_length) < 0) {
+        free(now);
+        return -1;
+    }
+    free(c->other);
+    c->there        = c->other_length;
+    c->other        = now;
+    c->other_length = now_length;
+    cursor = anchor = c->at + c->there;
     find_rows();
+    return 0;
+}
+
+static void undo(void) {
+    if (change_count && turn(&changes[change_count - 1]) == 0) change_count--;
+    modified = change_count != saved_at;
+}
+
+static void redo(void) {
+    if (change_count < change_total && turn(&changes[change_count]) == 0) change_count++;
+    modified = change_count != saved_at;
 }
 
 static int selection_start(void) { return cursor < anchor ? cursor : anchor; }
@@ -273,12 +304,12 @@ static void paste(void) {
 /* --------------------------------------------------------------------------
  * Files, and the questions about them in the bottom line
  * -------------------------------------------------------------------------- */
-enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, CUT, COPY, PASTE, FIND, BUTTONS, QUIT };
+enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE, BUTTONS, QUIT };
 static const char *const labels[BUTTONS] = {
-    "New", "Open", "Save", "Save as", "Undo", "Cut", "Copy", "Paste", "Find",
+    "New", "Open", "Save", "Save as", "Undo", "Redo", "Cut", "Copy", "Paste", "Find", "Replace",
 };
 
-static enum { EDITING, NAMING, UNSAVED, FINDING } mode = EDITING;
+static enum { EDITING, NAMING, UNSAVED, FINDING, REPLACING } mode = EDITING;
 static int  next_action;                     /* what to do after the question */
 static char typed[PATH_MAX];
 
@@ -326,9 +357,11 @@ static int save(void) {
 }
 
 /* --------------------------------------------------------------------------
- * Finding
+ * Finding and replacing
  * -------------------------------------------------------------------------- */
 static char needle[PATH_MAX] = "";           /* kept for the next time */
+static char new_word[PATH_MAX] = "";         /* what comes in its place */
+static int  replacing;                       /* Enter goes on to REPLACING */
 static int  find_from;                       /* where the cursor was at first */
 static int  found_count, found_number;       /* "3 of 12"; 0 = nothing */
 
@@ -378,19 +411,88 @@ static void start_finding(void) {
         needle[size] = '\0';
     }
     mode = FINDING;
+    replacing = 0;
     wanted_col = -1;
     find_from = selection_start();
     find(find_from, 0);
+}
+
+static void replace_found(void) {
+    if (!found_count) return;
+    replace(selection_start(), selection_size(), new_word, (int)strlen(new_word));
+    if (message[0]) return;                  /* no memory */
+    find_from = cursor;
+    find(cursor, 0);
+}
+
+/* One change from the first to the last place, so that one undo is enough */
+static void replace_all(void) {
+    int size = (int)strlen(needle), new_size = (int)strlen(new_word);
+    int count = 0, first = 0, end = 0;
+    for (int i = 0; i < length; i++) {
+        if (!is_found(i)) continue;
+        if (!count++) first = i;
+        end = i + size;
+        i   = end - 1;
+    }
+    if (!count) return;
+    uint64_t total = (uint64_t)(uint32_t)(end - first - count * size) +
+                     (uint64_t)(uint32_t)count * (uint32_t)new_size;
+    char *changed = total < 0x40000000 ? malloc((size_t)total + 1) : NULL;
+    if (!changed) {
+        say("Not changed", ERR_NO_MEMORY);
+        return;
+    }
+    int n = 0;
+    for (int i = first; i < end; ) {
+        if (is_found(i)) {
+            memcpy(changed + n, new_word, (size_t)new_size);
+            n += new_size;
+            i += size;
+        } else {
+            changed[n++] = text[i++];
+        }
+    }
+    replace(first, end - first, changed, n);
+    free(changed);
+    if (message[0]) return;
+    itoa(count, message, 10);
+    strcat(message, " replaced");
+}
+
+static void replace_key(int key, int modifiers) {
+    int size = (int)strlen(new_word);
+    if (key == KEY_ESC) {
+        mode = EDITING;
+    } else if (modifiers & MOD_CTRL) {
+        if (key != 'a') return;
+        mode = EDITING;
+        replace_all();
+    } else if (key == KEY_ENTER) {
+        replace_found();
+    } else if (key == KEY_UP_ARROW) {
+        find(selection_start(), 1);
+    } else if (key == KEY_DOWN_ARROW) {
+        find(selection_start() + 1, 0);
+    } else if (key == KEY_BACKSPACE && size) {
+        new_word[size - 1] = '\0';
+    } else if (key >= 32 && key < 127 && size < (int)sizeof(new_word) - 1) {
+        new_word[size]     = (char)key;
+        new_word[size + 1] = '\0';
+    }
 }
 
 static void find_key(int key, int modifiers) {
     int size = (int)strlen(needle);
     if (modifiers & MOD_CTRL) {
         if (key == 'f') find(selection_start() + 1, 0);
+        if (key == 'h') replacing = 1;
         return;
     }
     if (key == KEY_ESC) {
         mode = EDITING;                      /* what was found stays selected */
+    } else if (key == KEY_ENTER && replacing) {
+        if (found_count) mode = REPLACING;
     } else if (key == KEY_UP_ARROW || (key == KEY_ENTER && (modifiers & MOD_SHIFT))) {
         find(selection_start(), 1);
     } else if (key == KEY_DOWN_ARROW || key == KEY_ENTER) {
@@ -417,10 +519,12 @@ static void do_action(int action) {
         case SAVE:    if (name[0]) save(); else ask_name(SAVE_AS);  break;
         case SAVE_AS: ask_name(SAVE_AS);      break;
         case UNDO:    undo();                 break;
+        case REDO:    redo();                 break;
         case CUT:     copy(); if (!message[0]) insert_text("", 0);  break;
         case COPY:    copy();                 break;
         case PASTE:   paste();                break;
         case FIND:    start_finding();        break;
+        case REPLACE: start_finding(); replacing = 1;  break;
         case QUIT:    exit(0);
     }
 }
@@ -480,16 +584,18 @@ static rect_t button(int index) {
     return rect(x, 5, (int)strlen(labels[index]) * FONT_WIDTH + 14, TOOLBAR - 10);
 }
 
+static int is_searching(void) { return mode == FINDING || mode == REPLACING; }
+
 static void draw_row(const surface_t *s, int row, int y) {
     int from = selection_start(), to = from + selection_size();
     int col = 0, end = row + 1 < row_count ? starts[row + 1] : length;
     int found_end = 0, size = (int)strlen(needle);         /* a match can start above */
-    for (int i = mode == FINDING ? starts[row] - size : end; i < starts[row]; i++) {
+    for (int i = is_searching() ? starts[row] - size : end; i < starts[row]; i++) {
         if (i >= 0 && is_found(i)) found_end = i + size;
     }
     for (int i = starts[row]; i < end; i++) {
         int x = MARGIN + col * FONT_WIDTH, width = text[i] == '\n' ? 1 : width_of(text[i], col);
-        if (mode == FINDING && is_found(i)) found_end = i + size;
+        if (is_searching() && is_found(i)) found_end = i + size;
         if (i < found_end) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), FOUND);
         if (i >= from && i < to) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), SELECTED);
         char letter[2] = {text[i], '\0'};
@@ -505,9 +611,9 @@ static void draw_status(const surface_t *s) {
         strcat(shown, next_action == OPEN ? "Open file: " : "Save as: ");
         strcat(shown, typed);
         strcat(shown, "_");
-    } else if (mode == FINDING) {
-        strcat(shown, "Find: ");
-        strcat(shown, needle);
+    } else if (is_searching()) {
+        strcat(shown, mode == FINDING ? "Find: " : "New: ");
+        strcat(shown, mode == FINDING ? needle : new_word);
         strcat(shown, "_   ");
         if (found_count) {
             itoa(found_number, number, 10);
@@ -515,7 +621,9 @@ static void draw_status(const surface_t *s) {
             strcat(shown, " of ");
             itoa(found_count, number, 10);
             strcat(shown, number);
-            strcat(shown, "   Enter: next  Up: previous  Esc: done");
+            strcat(shown, mode == REPLACING ? "   Enter: replace  Down: skip  Ctrl+A: all  Esc: done"
+                          : replacing ? "   Enter: type the new text  Esc: done"
+                          : "   Enter: next  Up: previous  Esc: done");
         } else if (needle[0]) {
             strcat(shown, "Not found");
         }
@@ -535,7 +643,7 @@ static void draw_status(const surface_t *s) {
             strncat(shown, message, 60);
         }
     }
-    draw_rect(s, line, mode == EDITING ? BAR : mode == FINDING ? CARET : QUESTION);
+    draw_rect(s, line, mode == EDITING ? BAR : is_searching() ? CARET : QUESTION);
     draw_text(s, 10, line.y + 4, shown, 0xFFFFFF);
 }
 
@@ -590,7 +698,7 @@ static void select_all(void) {
 }
 
 static void control_key(int key) {
-    static const char keys[] = "nos\1zxcvf";    /* in the order of the buttons */
+    static const char keys[] = "nos\1zyxcvfh";    /* in the order of the buttons */
     if (key == 'a') select_all();
     for (int i = 0; i < BUTTONS; i++) {
         if (keys[i] == key) do_action(i);
@@ -660,7 +768,7 @@ static void press(int x, int y) {
         return;
     }
     if (y >= window.surface.height - STATUS) return;
-    if (mode == FINDING) mode = EDITING;
+    if (is_searching()) mode = EDITING;
     if (mode != EDITING) return;
     int index = index_under(x, y);
     wanted_col = -1;
@@ -679,7 +787,7 @@ static void press(int x, int y) {
 #define SELECT_ALL BUTTONS                   /* in the menu, next to the actions */
 
 static void right_press(int x, int y) {
-    if (mode == FINDING) mode = EDITING;
+    if (is_searching()) mode = EDITING;
     if (mode != EDITING || y < TOOLBAR || y >= window.surface.height - STATUS) return;
     int index = index_under(x, y), from = selection_start();
     if (index < from || index > from + selection_size()) move_to(index, 0);
@@ -692,8 +800,10 @@ static void right_press(int x, int y) {
     }
     menu_add(&menu, "Paste", PASTE);
     menu_add(&menu, "Undo", UNDO);
+    if (change_total > change_count) menu_add(&menu, "Redo", REDO);
     menu_add(&menu, "Select all", SELECT_ALL);
     menu_add(&menu, "Find", FIND);
+    menu_add(&menu, "Replace", REPLACE);
     menu_open(&menu, x, y, window.surface.clip);
 }
 
@@ -722,6 +832,7 @@ static void handle(const event_t *e) {
         case EVENT_KEY:
             if (mode == EDITING) edit_key(e->key, e->modifiers);
             else if (mode == FINDING) find_key(e->key, e->modifiers);
+            else if (mode == REPLACING) replace_key(e->key, e->modifiers);
             else if (e->modifiers & MOD_CTRL) break;
             else if (mode == NAMING) name_key(e->key);
             else unsaved_key(e->key);

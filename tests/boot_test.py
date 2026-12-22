@@ -33,11 +33,10 @@ MAKE_DISK = os.path.join(TOOLS, "make_disk.sh")
 INSTALL = os.path.join(TOOLS, "install_programs.sh")
 CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
 BLUE, GREY, RED = (0x2F, 0x6F, 0xDE), (0x5A, 0x64, 0x72), (0xD6, 0x45, 0x41)
-BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Notepad": (190, 752),
-           "Clock": (260, 752), "Snake": (322, 752),
-           "Paint": (384, 752), "Settings": (458, 752),
-           "Calc": (528, 752)}
-FIRST_WINDOW = (590, 752)                        # its button in the taskbar
+START = (34, 752)                                # the taskbar
+FIRST_WINDOW = (372, 752)
+START_MENU = ["Terminal", "Files", "Notepad", "Paint", "Pictures", "Calculator", "Clock",
+              "Snake", "Settings", "Search files", "Trash", "Restart", "Power off"]
 
 # 64 x 48 pixels, red on the left and blue on the right
 NORMAL_JPEG = base64.b64decode(
@@ -134,6 +133,14 @@ class MiniOS:
         if to:
             self.move(*to)
         self.command("mouse_button 0")
+
+    def choose_start(self, index, count=len(START_MENU)):
+        """Click an item of the menu above the Start button."""
+        self.click(60, 736 - 4 - 22 * (count - index) + 11)
+
+    def open_app(self, name):
+        self.click(*START)
+        self.choose_start(START_MENU.index(name))
 
     def right_click(self, x, y):
         self.move(x, y)
@@ -406,7 +413,7 @@ def test_shell_restart(vm):
 def test_windows(vm):
     boot(vm)
     vm.wait_for_color((500, 30), BLUE)              # title bar of the terminal
-    vm.click(*BUTTONS["Terminal"])
+    vm.open_app("Terminal")
     vm.wait_for(re.escape(PROMPT))
     vm.wait_for_color((500, 58), BLUE)
     assert vm.colors((500, 30)) == [GREY], "the first window is still active"
@@ -465,7 +472,7 @@ def test_resize(vm):
     vm.click(662, 36)                               # its own button
     vm.wait_for_color((500, 30), vm.colors((20, 30))[0])
 
-    vm.click(*BUTTONS["Clock"])
+    vm.open_app("Clock")
     vm.wait_for_color((200, 60), BLUE)
     face = (0xF4, 0xF1, 0xEA)
     vm.wait_for_color((195, 104), face)
@@ -489,7 +496,7 @@ def test_copy_and_paste(vm):
     vm.type("\n")
     vm.wait_for("\ncopied textwrt copied text\n")
 
-    vm.click(*BUTTONS["Notepad"])                   # its content starts at 68, 76
+    vm.open_app("Notepad")                   # its content starts at 68, 76
     vm.wait_for_color((300, 60), BLUE)
     vm.key("ctrl-v")
     vm.type("\nab\ncd ")
@@ -579,7 +586,7 @@ def test_no_sound_card(vm):
 def test_settings(vm):
     """The window starts at (68, 76)."""
     boot(vm)
-    vm.click(*BUTTONS["Settings"])
+    vm.open_app("Settings")
     vm.wait_for_color((300, 60), BLUE)
     vm.click(512, 194)                              # time zone: one step ahead
     vm.click(68 + 40, 76 + 280)                     # the first window colour
@@ -673,7 +680,7 @@ def test_wallpaper_is_kept(vm):
 def test_paint(vm):
     """The window starts at (68, 76), the picture at (162, 114)."""
     boot(vm)
-    vm.click(*BUTTONS["Paint"])
+    vm.open_app("Paint")
     vm.wait_for_color((500, 300), (255, 255, 255))
     vm.key("b")                                     # a box around (300, 250)
     vm.click(250, 200, to=(350, 300))
@@ -696,8 +703,8 @@ def test_paint(vm):
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
-    for name in ("Files", "Notepad", "Clock", "Snake", "Paint", "Settings", "Calc"):
-        vm.click(*BUTTONS[name])
+    for name in ("Files", "Notepad", "Clock", "Snake", "Paint", "Settings", "Calculator"):
+        vm.open_app(name)
         time.sleep(1)
     vm.click(*FIRST_WINDOW)                              # back to the terminal
     text = vm.run("tasks")
@@ -999,6 +1006,136 @@ def test_icons(vm):
     expect(vm.run("mov /desktop /bin"), "Error")
 
 
+def test_start_menu(vm):
+    """With the mouse and the Windows key; cancel, then power off."""
+    white = (0xFB, 0xFB, 0xFC)
+    point = (128, 470)                              # behind it is the desktop
+    empty = vm.colors(point)[0]
+    vm.click(*START)
+    vm.wait_for_color(point, white)
+    vm.click(*START)
+    vm.wait_for_color(point, empty)
+    vm.key("meta_l")
+    vm.wait_for_color(point, white)
+    for key in ("up", "ret"):                       # "Power off"
+        vm.key(key)
+        time.sleep(0.3)
+    vm.wait_for_color(point, empty)                 # now there is a small menu
+    vm.choose_start(1, 2)                           # "Cancel"
+    time.sleep(0.3)
+    expect(vm.run("wrt still here"), "still here")
+    vm.key("meta_l")
+    for _ in range(9):
+        vm.key("down")
+    vm.key("ret")                                   # "Settings"
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.3)
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 36), BLUE)
+
+
+def test_power_off_in_menu(vm):
+    vm.open_app("Power off")
+    time.sleep(0.3)
+    vm.key("down")
+    vm.key("ret")                                   # "Power off now"
+    vm.process.wait(timeout=REPLY_TIMEOUT)
+    assert vm.process.returncode == 0
+
+
+def cell(column, row):
+    """The middle of an icon; column 0 is on the right."""
+    return 976 - 96 * column, 38 + 84 * row
+
+
+def test_icon_places(vm):
+    """Move icons, rename and delete a file. The places are kept."""
+    column = cell(3, 6)[0]
+    empty = {row: vm.colors(cell(3, row))[0] for row in (5, 6, 7)}
+    vm.click(*cell(0, 3), to=cell(3, 7))            # Paint
+    vm.click(*cell(3, 7), to=cell(3, 6))            # at once: this is no double click
+    vm.wait_for_color((column + 8, cell(3, 6)[1] - 8), (0x2F, 0x6F, 0xDE))
+    assert vm.colors((500, 36))[0] == BLUE          # so the terminal is still in front
+    vm.run("new /desktop/one.txt")                  # goes to the gap that Paint left
+    time.sleep(1)
+    vm.right_click(*cell(0, 3))
+    vm.click(cell(0, 3)[0], cell(0, 3)[1] + 4 + 2 * 22 + 11)     # "Rename"
+    for _ in range(7):
+        vm.key("backspace")
+    vm.type("a  b.txt\n")
+    time.sleep(1)
+    vm.click(*cell(0, 3), to=cell(3, 5))            # it is still there
+    vm.wait_for_color((column - 8, cell(3, 5)[1] - 10), (0xFB, 0xFB, 0xF8))
+    vm.run("mkd /desktop/box")
+    time.sleep(1)
+    vm.click(*cell(0, 3), to=cell(3, 7))
+    vm.wait_for_color((column - 10, cell(3, 7)[1]), (0xE5, 0xA9, 0x3B))
+    expect(vm.run("see /icons.txt"), "3 7 /desktop/box")
+    expect(vm.run("see /icons.txt"), "3 5 /desktop/a  b.txt")
+    expect(vm.run("see /icons.txt"), "3 6 Paint")
+    # The file onto the directory, and the directory into the trash
+    vm.click(*cell(3, 5), to=cell(3, 7))
+    vm.wait_for_color(cell(3, 5), empty[5])
+    expect(vm.run("look /desktop/box/a  b.txt"), "a  b.txt")
+    vm.right_click(*cell(3, 7))
+    vm.click(cell(3, 7)[0] + 20, cell(3, 7)[1] + 4 + 3 * 22 + 11)    # "Delete"
+    vm.wait_for_color(cell(3, 7), empty[7])
+    expect(vm.run("see /trash/.places"), "box/desktop/box")
+
+
+def test_icon_places_are_kept(vm):
+    boot(vm)
+    vm.wait_for_color((cell(3, 6)[0] + 8, cell(3, 6)[1] - 8), (0x2F, 0x6F, 0xDE))
+    vm.right_click(500, 600)
+    vm.click(530, 736 - 4 - 11)                     # "Arrange icons", the last one
+    vm.wait_for_color((cell(0, 3)[0] + 8, cell(0, 3)[1] - 8), (0x2F, 0x6F, 0xDE))
+    expect(vm.run("see /icons.txt"), "not found")
+
+
+def test_drag_between_windows(vm):
+    """From one Files window to another, to the desktop and back."""
+    for command in ("mkd /from", "mkd /to", "new /from/a.txt", "new /from/b.txt", "new /from/c.txt"):
+        vm.run(command)
+    vm.type("files /from &\n")
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.5)
+    vm.click(400, 64, to=(400, 464))                # its content is at 68, 476 now
+    vm.click(500, 36)
+    vm.type("files /to &\n")
+    time.sleep(1)                                   # at 96, 104
+    vm.click(400, 92, to=(400, 34))                 # at 96, 46
+    time.sleep(0.5)
+
+    def drag(start, end):
+        vm.click(*start, to=end)
+        time.sleep(0.8)
+
+    def row(index):                                 # in /from
+        return 300, 476 + 70 + 20 * index
+
+    drag(row(0), (300, 300))                        # a.txt
+    vm.move(*row(0))
+    vm.command("mouse_button 1")                    # b.txt: slowly, but not dropped
+    vm.move(300, 300)
+    time.sleep(0.4)
+    vm.key("esc")
+    time.sleep(0.3)
+    vm.command("mouse_button 0")
+    time.sleep(0.3)
+    drag(row(0), cell(1, 4))                        # b.txt to the desktop
+    vm.wait_for_color((cell(1, 4)[0] - 8, cell(1, 4)[1] - 10), (0xFB, 0xFB, 0xF8))
+    drag(row(0), cell(0, 4))                        # c.txt into the trash
+    drag(cell(1, 4), (300, 300))                    # b.txt from there to the other window
+    for _ in range(2):
+        vm.key("alt-f4")
+        time.sleep(0.4)
+    vm.type("\ngoto /to\nlaf\ngoto /root\n")
+    text = vm.wait_for("Moved to: /root\n")
+    vm.wait_for(re.escape(PROMPT) + "$")
+    assert re.findall(r"(\w+\.txt)", text) == ["a.txt", "b.txt"], text
+    expect(vm.run("see /trash/.places"), "c.txt/from/c.txt")
+
+
 def test_text_menus(vm):
     """Copy from a terminal and paste into Notepad and back, with the menus."""
     vm.run("cls")
@@ -1006,7 +1143,7 @@ def test_text_menus(vm):
     vm.click(44, 88, to=(40 + 10 * 8 + 4, 88))      # "magic words"
     vm.right_click(300, 300)
     vm.click(330, 300 + 4 + 11)                     # "Copy"
-    vm.click(*BUTTONS["Notepad"])
+    vm.open_app("Notepad")
     vm.wait_for_color((500, 36), GREY)
     time.sleep(0.5)
     vm.right_click(400, 350)
@@ -1041,7 +1178,7 @@ def test_text_menus(vm):
 def test_calculator(vm):
     """The results are copied into a terminal."""
     def result(keys):
-        vm.click(*BUTTONS["Calc"])
+        vm.open_app("Calculator")
         time.sleep(0.6)
         vm.type(keys)
         vm.key("ctrl-c")
@@ -1140,6 +1277,11 @@ SELECT_IN_RAM_TESTS = [test_boot_without_disk] + SELECT_TESTS[1:]
 DRAG_TESTS = [test_boot, test_dragging, test_power_off]
 DRAG_IN_RAM_TESTS = [test_boot_without_disk] + DRAG_TESTS[1:]
 ICON_TESTS = [test_boot, test_icons, test_text_menus, test_power_off]
+PLACE_TESTS = [test_boot, test_icon_places, test_power_off]
+PLACES_KEPT_TESTS = [test_icon_places_are_kept, test_power_off]
+MOVE_TESTS = [test_boot, test_drag_between_windows, test_power_off]
+MOVE_IN_RAM_TESTS = [test_boot_without_disk] + MOVE_TESTS[1:]
+START_TESTS = [test_boot_without_disk, test_start_menu, test_power_off_in_menu]
 ICONS_IN_RAM_TESTS = [test_boot_without_disk] + ICON_TESTS[1:]
 CALCULATOR_TESTS = [test_boot_without_disk, test_calculator, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
@@ -1289,6 +1431,20 @@ def main():
         def icons():
             return machine("icons", ICON_TESTS, disk=new_disk(workdir, "icons.img", programs))
 
+        def places():
+            disk = new_disk(workdir, "places.img", programs)
+            return (machine("places", PLACE_TESTS, disk=disk) and
+                    machine("places-kept", PLACES_KEPT_TESTS, disk=disk))
+
+        def move():
+            return machine("move", MOVE_TESTS, disk=new_disk(workdir, "move.img", programs))
+
+        def move_in_ram():
+            return machine("move-in-ram", MOVE_IN_RAM_TESTS)
+
+        def start_menu():
+            return machine("start-menu", START_TESTS)
+
         def icons_in_ram():
             return machine("icons-in-ram", ICONS_IN_RAM_TESTS)
 
@@ -1303,7 +1459,7 @@ def main():
 
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
-                  icons_in_ram, calculator, no_disk, text_mode, little_ram]
+                  icons_in_ram, places, move, move_in_ram, start_menu, calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

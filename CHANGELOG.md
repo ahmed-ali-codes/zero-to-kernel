@@ -8,7 +8,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 
 ### Added
 - Desktop in 1024x768: windows you can move, resize, minimize and close, taskbar, mouse pointer, Alt+Tab and Alt+F4.
-- Apps: Terminal, Files, Notepad, Clock, Snake, Paint, Settings and Pictures.
+- Apps: Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator and Pictures.
+- Trash: Files moves deleted files and folders to `/trash`, where they can be restored. Folders no longer have to be empty.
+- Calculator with decimal numbers.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.
 - Any picture can be the desktop background.

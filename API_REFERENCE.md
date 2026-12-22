@@ -240,6 +240,10 @@ From [user/lib.h](user/lib.h):
 | `write_file(path, data, size)` | Create or replace a file |
 | `create_file(path)`, `make_directory(path)`, `delete_file(path)` | Create and delete |
 | `copy_file(from, to)`, `move_file(from, to)` | Files or whole directories. They never replace anything |
+| `delete_all(path)` | Delete a file, or a directory with everything in it, for good |
+| `free_name(directory, name, path)` | A path that is not in use: "a.txt", "a 2.txt", ... |
+| `trash_put(path)`, `trash_restore(name, path)` | The trash, see [user/trash.h](user/trash.h) |
+| `decimal_add(a, b, out)` and others | Decimal numbers, see [user/decimal.h](user/decimal.h) |
 | `read_directory(path, &entries)` | Entries sorted by name; `free()` them |
 | `malloc(bytes)`, `free(memory)` | Memory; `NULL` if none is left |
 | `more_memory(bytes)` | New zeroed memory that stays until the program ends |

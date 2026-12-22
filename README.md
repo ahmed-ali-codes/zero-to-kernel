@@ -36,10 +36,11 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Bootloader | GRUB 2 (Multiboot spec) |
 | Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
 | Desktop | Windows you can move, resize, minimize and close, taskbar with clock, mouse pointer, up to 16 windows |
-| Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Pictures |
+| Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
-| Files | Copy, move, rename and delete with the mouse or keyboard, also whole folders |
+| Files | Copy, move, rename and delete with the mouse or keyboard, also whole folders; deleted files can be restored from the trash |
+| Calculator | Decimal numbers with 12 digits, percent, `*` and `/` before `+` and `-` |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
 | Sound | AC'97 sound card, several programs at a time; plays WAV files |
@@ -150,7 +151,9 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
-- In Files, Ctrl+C or Ctrl+X takes the selected file or folder and Ctrl+V puts it into the open one, also in another Files window. F2 renames and Delete deletes. There are buttons for all of them.
+- In Files, Ctrl+C or Ctrl+X takes the selected file or folder and Ctrl+V puts it into the open one, also in another Files window. F2 renames. There are buttons for all of them.
+- Delete moves the selected file or folder to the trash. The button "Trash" opens it: there you can restore things or delete them for good. The trash takes disk space until you empty it. Shift+Delete deletes at once, after a question. `del` and `deld` in the terminal do not use the trash.
+- In Calculator, use the buttons or the keyboard. Escape starts again, Ctrl+C copies the result and Ctrl+V pastes a number.
 - In Settings, choose the volume, your time zone and the colours. Summer time is not switched automatically.
 
 ### Pictures

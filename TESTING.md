@@ -118,4 +118,6 @@ Files must still be there after `bye` and another `make run`.
 12. In Settings, change everything, then restart. Everything must be as you left it.
 13. Copy a photo to the disk and open it in Files. Zoom with the wheel, drag it, and turn it with R. Press D: it must be the desktop background, also after a restart.
 14. Draw something in Paint, undo and redo it, save it and open it in Files.
-15. In VirtualBox: `rst` must restart and `bye` must power off.
+15. In Files, delete a folder with files in it, open the trash and restore it. Delete it again and empty the trash.
+16. In Calculator, `0.1 + 0.2` must give 0.3, and `1 / 0` an error. `C` clears it.
+17. In VirtualBox: `rst` must restart and `bye` must power off.

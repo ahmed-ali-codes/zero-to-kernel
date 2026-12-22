@@ -179,5 +179,7 @@ Moving and renaming only write a new directory entry and then delete the old one
 - **Settings** ([settings.c](kernel/settings.c)): volume, time zone and colours. The kernel reads them from `/settings.txt` at boot and writes them there when the Settings app changes them. The file is plain text; lines that make no sense are ignored.
 - **Pictures** ([user/image.c](user/image.c)): reads PNG, JPEG and BMP in the program, not in the kernel, so a damaged file can only crash the viewer. Pictures over 2 million pixels are averaged down while they are read.
 - **Desktop background**: a program scales the picture to the size of the screen, gives the pixels to the kernel and saves them as `/wallpaper.bmp`. At boot, the desktop starts `/bin/wallpaper`, which reads that file again. The kernel never reads picture files.
+- **Trash** ([user/trash.c](user/trash.c)): deleting in Files moves to `/trash`. The file `/trash/.places` holds the old path of each entry and is written before the move, so nothing gets there without one.
+- **Calculator** ([user/calculator.c](user/calculator.c)): the kernel does not save the floating-point registers, so numbers are arrays of decimal digits ([user/decimal.c](user/decimal.c)).
 - **Paint** ([user/paint.c](user/paint.c)): keeps a second copy of the picture. When the mouse button is released, the pixels that changed are taken from there and stored, so each step can be undone.
 - **Little RAM**: if the desktop would leave less than 2 MB for programs, a single full-screen terminal is used instead.

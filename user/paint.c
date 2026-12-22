@@ -695,13 +695,8 @@ static int handle(const event_t *e) {
 }
 
 int main(int argc, char **argv) {
-    /* File names may contain spaces: put the arguments together again */
-    char path[PATH_MAX] = "";
-    for (int i = 1; i < argc; i++) {
-        if (strlen(path) + strlen(argv[i]) + 2 > sizeof(path)) break;
-        if (i > 1) strcat(path, " ");
-        strcat(path, argv[i]);
-    }
+    char path[PATH_MAX];
+    join_arguments(argc, argv, 1, path);
 
     int result = window_open(&window, "Paint", PANEL + 640 + 2 * MARGIN, TOOLBAR + 400 + 2 * MARGIN + STATUS);
     if (result == 0 && new_picture() < 0) result = ERR_NO_MEMORY;

@@ -110,6 +110,8 @@ void     power_off(void);
 void     restart(void);
 
 /* Helpers */
+void     join_arguments(int argc, char **argv, int first, char *path);
+                                   /* put a file name with spaces together again */
 int      to_number(const char *text);
 int      has_ending(const char *name, const char *ending);   /* e.g. ".txt"; "A.TXT" has it, too */
 int      is_picture(const char *name);           /* that /bin/pictures can show */

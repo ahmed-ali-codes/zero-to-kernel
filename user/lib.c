@@ -315,6 +315,15 @@ int paste_text(char **text) {
 /* --------------------------------------------------------------------------
  * Files
  * -------------------------------------------------------------------------- */
+void join_arguments(int argc, char **argv, int first, char *path) {
+    path[0] = '\0';
+    for (int i = first; i < argc; i++) {
+        if (strlen(path) + strlen(argv[i]) + 2 > PATH_MAX) break;
+        if (i > first) strcat(path, " ");
+        strcat(path, argv[i]);
+    }
+}
+
 int is_directory(const char *path) {
     file_info_t info;
     return file_info(path, &info) == 0 && info.is_dir;

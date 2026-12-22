@@ -7,13 +7,8 @@
 #include "picture.h"
 
 int main(int argc, char **argv) {
-    /* File names may contain spaces: put the arguments together again */
-    char path[PATH_MAX] = "";
-    for (int i = 1; i < argc; i++) {
-        if (strlen(path) + strlen(argv[i]) + 2 > sizeof(path)) break;
-        if (i > 1) strcat(path, " ");
-        strcat(path, argv[i]);
-    }
+    char path[PATH_MAX];
+    join_arguments(argc, argv, 1, path);
 
     int result;
     if (strcmp(path, "off") == 0) {

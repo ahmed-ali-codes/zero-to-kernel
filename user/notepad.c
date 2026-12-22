@@ -5,7 +5,7 @@
  * there is only one place that has to remember how to undo it.
  *
  * Keys: Ctrl+N new, O open, S save, Z undo, Y redo, X cut, C copy, V paste,
- * A select all, F find, H replace. Shift with the arrow keys selects, and so does
+ * A select all, F find, H replace, G go to a line, L line numbers. Shift with the arrow keys selects, and so does
  * dragging the mouse.
  * ============================================================================ */
 
@@ -29,6 +29,8 @@
 #define CARET        0x2F6FDE
 #define QUESTION     0x8A3B12
 #define THUMB        0x9AA6B4
+#define NUMBERS_BAR  0xEFEFEA
+#define NUMBER       0x8A94A0
 
 static window_t window;
 static char     name[PATH_MAX] = "";         /* "" = not saved yet */
@@ -45,14 +47,27 @@ static int   wanted_col = -1;                /* when moving up and down */
 static int  *starts = NULL;
 static int   row_count = 0, row_room = 0;
 static int   first_row = 0;
+static int   line_count = 1;                 /* as the user counts: up to each Enter */
+static int   numbers_on = 1;                 /* the numbers of the lines on the left */
 
 static menu_t menu;                          /* after a right click */
 
 /* --------------------------------------------------------------------------
  * Rows
  * -------------------------------------------------------------------------- */
+static int number_columns(void) {
+    int digits = 1;
+    for (int n = line_count; n >= 10; n /= 10) digits++;
+    return digits < 3 ? 3 : digits;
+}
+
+/* Where the text starts */
+static int text_left(void) {
+    return numbers_on ? 2 * MARGIN + number_columns() * FONT_WIDTH + 2 : MARGIN;
+}
+
 static int columns(void) {
-    return (window.surface.width - 2 * MARGIN - SCROLLBAR) / FONT_WIDTH;
+    return (window.surface.width - text_left() - MARGIN - SCROLLBAR) / FONT_WIDTH;
 }
 
 static int rows_shown(void) {
@@ -78,7 +93,15 @@ static void add_row(int start) {
     starts[row_count++] = start;
 }
 
+/* The number of the line that a character is in, from 1 on */
+static int line_of(int index) {
+    int line = 1;
+    for (int i = 0; i < index; i++) line += text[i] == '\n';
+    return line;
+}
+
 static void find_rows(void) {
+    line_count = line_of(length);            /* the room for the numbers depends on it */
     int col = 0, limit = columns();
     row_count = 0;
     add_row(0);
@@ -118,6 +141,14 @@ static int row_end(int row) {
 static int column_of(int index) {
     int col = 0;
     for (int i = starts[row_of(index)]; i < index; i++) col += width_of(text[i], col);
+    return col;
+}
+
+/* Like column_of(), but a long line counts as one */
+static int column_in_line(int index) {
+    int col = 0, start = index;
+    while (start > 0 && text[start - 1] != '\n') start--;
+    for (int i = start; i < index; i++) col += width_of(text[i], col);
     return col;
 }
 
@@ -304,12 +335,12 @@ static void paste(void) {
 /* --------------------------------------------------------------------------
  * Files, and the questions about them in the bottom line
  * -------------------------------------------------------------------------- */
-enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE, BUTTONS, QUIT };
+enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, REDO, CUT, COPY, PASTE, FIND, REPLACE, BUTTONS, QUIT, GO_TO, NUMBERS };
 static const char *const labels[BUTTONS] = {
     "New", "Open", "Save", "Save as", "Undo", "Redo", "Cut", "Copy", "Paste", "Find", "Replace",
 };
 
-static enum { EDITING, NAMING, UNSAVED, FINDING, REPLACING } mode = EDITING;
+static enum { EDITING, NAMING, UNSAVED, FINDING, REPLACING, GOING } mode = EDITING;
 static int  next_action;                     /* what to do after the question */
 static char typed[PATH_MAX];
 
@@ -507,6 +538,40 @@ static void find_key(int key, int modifiers) {
     }
 }
 
+static void go_to_line(int line) {
+    int index = 0;
+    if (line > line_count) line = line_count;
+    while (line > 1) line -= text[index++] == '\n';
+    cursor = anchor = index;
+    wanted_col = -1;
+    first_row = row_of(cursor) - rows_shown() / 2;
+    limit_scrolling();
+}
+
+static void go_key(int key) {
+    int size = (int)strlen(typed);
+    if (key == KEY_ESC) {
+        mode = EDITING;
+    } else if (key == KEY_BACKSPACE && size) {
+        typed[size - 1] = '\0';
+    } else if (key == KEY_ENTER && size) {
+        mode = EDITING;
+        go_to_line(to_number(typed));
+    } else if (key >= '0' && key <= '9' && size < 9) {
+        typed[size]     = (char)key;
+        typed[size + 1] = '\0';
+    }
+}
+
+/* The rows get longer or shorter by this; the same text stays at the top */
+static void toggle_numbers(void) {
+    int top = starts[first_row];
+    numbers_on = !numbers_on;
+    find_rows();
+    first_row = row_of(top);
+    limit_scrolling();
+}
+
 static void do_action(int action) {
     if (modified && (action == NEW || action == OPEN || action == QUIT)) {
         mode = UNSAVED;
@@ -525,6 +590,8 @@ static void do_action(int action) {
         case PASTE:   paste();                break;
         case FIND:    start_finding();        break;
         case REPLACE: start_finding(); replacing = 1;  break;
+        case GO_TO:   mode = GOING; typed[0] = '\0';  break;
+        case NUMBERS: toggle_numbers();       break;
         case QUIT:    exit(0);
     }
 }
@@ -594,13 +661,28 @@ static void draw_row(const surface_t *s, int row, int y) {
         if (i >= 0 && is_found(i)) found_end = i + size;
     }
     for (int i = starts[row]; i < end; i++) {
-        int x = MARGIN + col * FONT_WIDTH, width = text[i] == '\n' ? 1 : width_of(text[i], col);
+        int x = text_left() + col * FONT_WIDTH, width = text[i] == '\n' ? 1 : width_of(text[i], col);
         if (is_searching() && is_found(i)) found_end = i + size;
         if (i < found_end) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), FOUND);
         if (i >= from && i < to) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), SELECTED);
         char letter[2] = {text[i], '\0'};
         if (text[i] != '\n' && text[i] != '\t' && text[i] != '\r') draw_text(s, x, y, letter, INK);
         col += width;
+    }
+}
+
+/* Next to the first row of each line */
+static void draw_numbers(const surface_t *s, int top, int shown) {
+    int line = line_of(starts[first_row]);
+    draw_rect(s, rect(0, TOOLBAR, text_left() - MARGIN, s->height - TOOLBAR - STATUS), NUMBERS_BAR);
+    for (int i = 0; i < shown && first_row + i < row_count; i++) {
+        char number[12];
+        int  start = starts[first_row + i];
+        if (start && text[start - 1] != '\n') continue;
+        if (i) line++;
+        itoa(line, number, 10);
+        draw_text(s, MARGIN + (number_columns() - (int)strlen(number)) * FONT_WIDTH,
+                  top + i * FONT_HEIGHT, number, NUMBER);
     }
 }
 
@@ -627,23 +709,29 @@ static void draw_status(const surface_t *s) {
         } else if (needle[0]) {
             strcat(shown, "Not found");
         }
+    } else if (mode == GOING) {
+        strcat(shown, "Go to line: ");
+        strcat(shown, typed);
+        strcat(shown, "_   of ");
+        itoa(line_count, number, 10);
+        strcat(shown, number);
     } else if (mode == UNSAVED) {
         strcat(shown, "Save the changes?  Y: yes   N: no   any other key: go back");
     } else {
         strcat(shown, name[0] ? name : "(no name)");
         if (modified) strcat(shown, " *");
-        strcat(shown, "   Row ");
-        itoa(row_of(cursor) + 1, number, 10);
+        strcat(shown, "   Line ");
+        itoa(line_of(cursor), number, 10);
         strcat(shown, number);
         strcat(shown, ", Col ");
-        itoa(column_of(cursor) + 1, number, 10);
+        itoa(column_in_line(cursor) + 1, number, 10);
         strcat(shown, number);
         if (message[0]) {
             strcat(shown, "   ");
             strncat(shown, message, 60);
         }
     }
-    draw_rect(s, line, mode == EDITING ? BAR : is_searching() ? CARET : QUESTION);
+    draw_rect(s, line, mode == EDITING ? BAR : is_searching() || mode == GOING ? CARET : QUESTION);
     draw_text(s, 10, line.y + 4, shown, 0xFFFFFF);
 }
 
@@ -654,12 +742,13 @@ static void draw(void) {
     for (int i = 0; i < BUTTONS; i++) draw_button(s, button(i), labels[i], 0);
 
     int top = TOOLBAR + MARGIN, shown = rows_shown();
+    if (numbers_on) draw_numbers(s, top, shown);
     for (int i = 0; i < shown && first_row + i < row_count; i++) {
         draw_row(s, first_row + i, top + i * FONT_HEIGHT);
     }
     int row = row_of(cursor) - first_row;
     if (row >= 0 && row < shown) {
-        draw_rect(s, rect(MARGIN + column_of(cursor) * FONT_WIDTH - 1, top + row * FONT_HEIGHT, 2,
+        draw_rect(s, rect(text_left() + column_of(cursor) * FONT_WIDTH - 1, top + row * FONT_HEIGHT, 2,
                           FONT_HEIGHT), CARET);
     }
     if (row_count > shown) {
@@ -700,6 +789,8 @@ static void select_all(void) {
 static void control_key(int key) {
     static const char keys[] = "nos\1zyxcvfh";    /* in the order of the buttons */
     if (key == 'a') select_all();
+    if (key == 'g') do_action(GO_TO);
+    if (key == 'l') do_action(NUMBERS);
     for (int i = 0; i < BUTTONS; i++) {
         if (keys[i] == key) do_action(i);
     }
@@ -747,7 +838,7 @@ static int is_word(int index) {
 
 static int index_under(int x, int y) {
     int row = y < TOOLBAR + MARGIN ? -1 : (y - TOOLBAR - MARGIN) / FONT_HEIGHT;
-    int col = (x - MARGIN + FONT_WIDTH / 2) / FONT_WIDTH;        /* the nearest gap */
+    int col = (x - text_left() + FONT_WIDTH / 2) / FONT_WIDTH;        /* the nearest gap */
     if (first_row + row < 0) row = -first_row;
     return index_at(first_row + row, col < 0 ? 0 : col);
 }
@@ -768,7 +859,7 @@ static void press(int x, int y) {
         return;
     }
     if (y >= window.surface.height - STATUS) return;
-    if (is_searching()) mode = EDITING;
+    if (is_searching() || mode == GOING) mode = EDITING;
     if (mode != EDITING) return;
     int index = index_under(x, y);
     wanted_col = -1;
@@ -787,7 +878,7 @@ static void press(int x, int y) {
 #define SELECT_ALL BUTTONS                   /* in the menu, next to the actions */
 
 static void right_press(int x, int y) {
-    if (is_searching()) mode = EDITING;
+    if (is_searching() || mode == GOING) mode = EDITING;
     if (mode != EDITING || y < TOOLBAR || y >= window.surface.height - STATUS) return;
     int index = index_under(x, y), from = selection_start();
     if (index < from || index > from + selection_size()) move_to(index, 0);
@@ -804,6 +895,8 @@ static void right_press(int x, int y) {
     menu_add(&menu, "Select all", SELECT_ALL);
     menu_add(&menu, "Find", FIND);
     menu_add(&menu, "Replace", REPLACE);
+    menu_add(&menu, "Go to line", GO_TO);
+    menu_add(&menu, numbers_on ? "Hide line numbers" : "Show line numbers", NUMBERS);
     menu_open(&menu, x, y, window.surface.clip);
 }
 
@@ -835,6 +928,7 @@ static void handle(const event_t *e) {
             else if (mode == REPLACING) replace_key(e->key, e->modifiers);
             else if (e->modifiers & MOD_CTRL) break;
             else if (mode == NAMING) name_key(e->key);
+            else if (mode == GOING) go_key(e->key);
             else unsaved_key(e->key);
             show_cursor();
             break;

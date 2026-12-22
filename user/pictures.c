@@ -7,6 +7,7 @@
  *     0, 1            the whole picture, its real size
  *     R               turn it
  *     D               show it behind the windows, on the desktop
+ *     P               open it in Paint
  *     mouse           drag the picture to move it */
 
 #include "window.h"
@@ -39,8 +40,8 @@ static int scale, fits;                          /* fits = follow the window's s
 static int left, top;                            /* of the view, in the scaled picture */
 static int dragging = 0, drag_x, drag_y;
 
-enum { PREVIOUS, NEXT, SMALLER, LARGER, FIT, REAL, TURN, DESKTOP, BUTTONS };
-static const char *const labels[BUTTONS] = {"<", ">", "-", "+", "Fit", "100%", "Turn", "Desktop"};
+enum { PREVIOUS, NEXT, SMALLER, LARGER, FIT, REAL, TURN, DESKTOP, PAINT, BUTTONS };
+static const char *const labels[BUTTONS] = {"<", ">", "-", "+", "Fit", "100%", "Turn", "Desktop", "Paint"};
 
 static rect_t button(int index) {
     int x = 8;
@@ -232,6 +233,15 @@ static void use_on_desktop(void) {
     if (result < 0) strcat(message, error_text(result));
 }
 
+static void open_in_paint(void) {
+    char command[PATH_MAX + 8] = "paint ";
+    strcat(command, files[current].name);
+    int result = start_program("/bin/paint", command);
+    if (result >= 0) return;
+    strcpy(message, "Paint: ");
+    strcat(message, error_text(result));
+}
+
 static void press_button(int index) {
     int x = WIDTH / 2, y = VIEW_HEIGHT / 2;
     if (index == PREVIOUS) go(-1);
@@ -244,6 +254,7 @@ static void press_button(int index) {
         if (image_rotate(&image) == 0) fit();
     }
     if (index == DESKTOP && image.pixels) use_on_desktop();
+    if (index == PAINT && image.pixels) open_in_paint();
 }
 
 static void press_key(int key) {
@@ -255,6 +266,7 @@ static void press_key(int key) {
     if (key == '1') press_button(REAL);
     if (key == 'r' || key == 'R') press_button(TURN);
     if (key == 'd' || key == 'D') press_button(DESKTOP);
+    if (key == 'p' || key == 'P') press_button(PAINT);
 }
 
 static void handle(const event_t *e) {
@@ -318,7 +330,7 @@ int main(int argc, char **argv) {
         printf("pictures: %s.\n", error_text(result));
         return 1;
     }
-    window_resizable(&window, 500, 200);
+    window_resizable(&window, 540, 200);
     draw();                                      /* loading can take a moment */
     load();
 

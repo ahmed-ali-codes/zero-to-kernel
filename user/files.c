@@ -169,7 +169,7 @@ static void go_up(void) {
 /* These open their own window; the others need a terminal */
 static int has_window(const char *name) {
     static const char *const names[] = {"files", "notepad", "clock", "snake",
-                                        "settings", "pictures"};
+                                        "settings", "pictures", "paint"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (strcmp(name, names[i]) == 0) return 1;
     }

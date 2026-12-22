@@ -134,6 +134,7 @@ static const struct {
     {"Notepad", "notepad"},
     {"Clock", "clock"},
     {"Snake", "snake"},
+    {"Paint", "paint"},
     {"Settings", "settings"},
 };
 #define LAUNCHERS     ((int)(sizeof(launchers) / sizeof(launchers[0])))

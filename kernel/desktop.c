@@ -676,6 +676,7 @@ typedef struct {
     int is_key;
     int key, modifiers;
     int dx, dy, wheel, left_button;
+    int button_changed;                  /* after the movement */
 } input_t;
 
 #define INPUT_QUEUE 64
@@ -691,7 +692,7 @@ static void add_input(const input_t *i) {
 
 void desktop_key(char key, int modifiers) {
     if (running) {
-        input_t i = {1, key, modifiers, 0, 0, 0, 0};
+        input_t i = {1, key, modifiers, 0, 0, 0, 0, 0};
         add_input(&i);
     } else if (!(modifiers & MOD_ALT)) {
         terminal_key(&boot_terminal, key, modifiers);
@@ -703,15 +704,20 @@ void desktop_mouse(int dx, int dy, int wheel, int left_button) {
         if (wheel) terminal_scroll(&boot_terminal, -wheel * SCROLL_LINES);
         return;
     }
-    /* Movements in a row become one */
+    static int last_button = 0;
+    int button_changed = left_button != last_button;
+    last_button = left_button;
+
+    /* Movements in a row become one, but not those before and after a click:
+     * it has to stay where it was made */
     input_t *last = &input[(input_head - 1) % INPUT_QUEUE];
-    if (input_head != input_tail && !last->is_key && last->left_button == left_button) {
+    if (input_head != input_tail && !last->is_key && !last->button_changed && !button_changed) {
         last->dx    += dx;
         last->dy    += dy;
         last->wheel += wheel;
         return;
     }
-    input_t i = {0, 0, 0, dx, dy, wheel, left_button};
+    input_t i = {0, 0, 0, dx, dy, wheel, left_button, button_changed};
     add_input(&i);
 }
 

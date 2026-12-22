@@ -3,7 +3,8 @@
  * files -show [path] — select this file in its directory
  *
  * Double click or Enter opens: directories here, everything else as in
- * open_path.h. Dragging moves to a directory, a level up or to the trash.
+ * open_path.h. Dragging moves to a directory, a level up, to the trash, to another
+ * window or to the desktop. The kernel tells the window below the pointer.
  *
  * Several entries can be marked: with Ctrl or Shift and a click, with Shift and
  * the arrow keys, or all with Ctrl+A. Most actions work on all of them.
@@ -18,6 +19,7 @@
  * delete for good. */
 
 #include "../include/menu.h"
+#include "dropped.h"
 #include "open_path.h"
 #include "trash.h"
 #include "window.h"
@@ -32,6 +34,7 @@
 #define ROWS        ((HEIGHT - LIST_TOP - STATUS) / ROW)
 #define DOUBLE_MS   450
 #define REFRESH_MS  2000
+#define DROPPED_MS  200                       /* soon after dragging something away */
 #define DRAG_DISTANCE  6                      /* less is only a click */
 #define FIND_WIDTH  150                       /* the search box in the path line */
 #define FIND_MAX    500
@@ -60,17 +63,17 @@ static menu_t       menu;
 
 static int          held_row = -1;            /* the mouse button went down here */
 static int          held_x, held_y;
-static int          dragging = 0;             /* and then it moved */
-static int          drag_x, drag_y;
+static int          drag_x = -1, drag_y = -1; /* files are held over this point */
+static int          our_drag = 0;             /* they are the marked ones */
+static uint32_t     drag_time = 0;            /* when we started that */
 
 static enum { BROWSING, NAMING, RENAMING, SEARCHING, DELETING, EMPTYING } mode = BROWSING;
 static char         new_name[PATH_MAX];
 
-/* The clipboard has CUT if the files are to be moved, then the paths. Between them
- * is a tab, because nobody can type that into a name. It is no line break: pasted
- * in a terminal, that would run the paths. */
+/* The clipboard has CUT if the files are to be moved, then the paths with
+ * PATH_SEPARATOR between them. It is no line break: pasted in a terminal, that would
+ * run the paths. */
 #define CUT       "cut:"
-#define SEPARATOR '\t'
 
 enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, GO_TO_TRASH,
        RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, ACTIONS };
@@ -175,8 +178,8 @@ static int row_at(int y) {
 
 /* Where the dragged entries would go: a directory in the list, or a button */
 static int drop_row(void) {
-    int row = drag_x >= 0 && drag_x < WIDTH ? row_at(drag_y) : -1;
-    return row >= 0 && entries[row].is_dir && !marked[row] ? row : -1;
+    int row = drag_x >= 0 ? row_at(drag_y) : -1;
+    return row >= 0 && entries[row].is_dir && !(our_drag && marked[row]) ? row : -1;
 }
 
 static int drop_button(void) {
@@ -210,25 +213,13 @@ static void draw_entry(const surface_t *s, int index, int y) {
         draw_rect(s, rect(x - 8, y, WIDTH - x + 8, ROW), background);
         draw_text(s, x, y + 2, size, on ? 0xFFFFFF : FAINT);
     }
-    if (dragging && index == drop_row()) {
+    if (index == drop_row()) {
         for (int i = 0; i < 2; i++) {
             draw_border(s, rect(i, y + i, WIDTH - 2 * i, ROW - 2 * i), SELECTED);
         }
     }
     /* Show where the keyboard is, if that is not clear */
     if (index == selected && (!on || count_marked() > 1)) draw_border(s, rect(0, y, WIDTH, ROW), FOLDER);
-}
-
-/* What is being dragged, next to the pointer */
-static void draw_dragged(const surface_t *s) {
-    char text[PATH_MAX + 16] = "";
-    add_marked(text);
-    int  width = (int)strlen(text) * FONT_WIDTH + 16;
-    rect_t r = rect(drag_x + 14, drag_y + 12, width, 22);
-    if (r.x + r.width > WIDTH) r.x = WIDTH - r.width;
-    draw_rect(s, r, BAR);
-    draw_border(s, r, drop_row() >= 0 || drop_button() >= 0 ? FOLDER : FAINT);
-    draw_text(s, r.x + 8, r.y + 3, text, 0xFFFFFF);
 }
 
 static void draw_path_line(const surface_t *s) {
@@ -254,7 +245,7 @@ static void draw(void) {
     draw_rect(s, s->clip, BACKGROUND);
     draw_rect(s, rect(0, 0, WIDTH, TOOLBAR), BAR);
     for (const signed char *b = actions(); *b >= 0; b++) {
-        draw_button(s, button(*b), labels[*b], dragging && *b == drop_button());
+        draw_button(s, button(*b), labels[*b], *b == drop_button());
     }
     draw_path_line(s);
 
@@ -298,7 +289,6 @@ static void draw(void) {
     }
     draw_rect(s, status, mode == BROWSING ? BAR : 0x8A3B12);
     draw_text(s, 10, status.y + 5, text, 0xFFFFFF);
-    if (dragging) draw_dragged(s);
     menu_draw(s, &menu);
     window_show(&window);
 }
@@ -442,11 +432,6 @@ static void delete_for_good(void) {
     if (error) say(problem, error);
 }
 
-static int is_needed(const char *path) {
-    return same_path(path, "/bin") || same_path(path, "/root") || same_path(path, "/desktop") ||
-           is_trash(path);
-}
-
 /* Move to the trash. If that is not possible or not wanted, ask first. */
 static void delete_marked(int for_good) {
     char path[PATH_MAX], refused[PATH_MAX] = "", text[PATH_MAX + 40] = "";
@@ -465,7 +450,7 @@ static void delete_marked(int for_good) {
             mode = EMPTYING;
             return;
         }
-        if (result == 0 && is_needed(path)) {
+        if (result == 0 && is_system_directory(path)) {
             strcpy(refused, entry_name(i));
             marked[i] = 0;
             continue;
@@ -559,19 +544,29 @@ static void rename_selected(void) {
     keep_in_view();
 }
 
-static void copy_marked(int cut) {
-    int   number = count_marked(), result = 0;
-    char *text = malloc((size_t)number * PATH_MAX + sizeof(CUT));
-    if (!text) result = ERR_NO_MEMORY;
-    if (text) {
-        char *end = strcpy(text, cut ? CUT : "") + (cut ? strlen(CUT) : 0);
-        for (int i = 0; i < count && result == 0; i++) {
-            if (!marked[i]) continue;
-            result = entry_path(i, end);
-            end   += strlen(end);
-            *end++ = SEPARATOR;
+/* `start`, then the paths of all marked entries. free() it. Returns the length. */
+static int marked_paths(const char *start, char **text) {
+    *text = malloc(strlen(start) + (size_t)count_marked() * PATH_MAX + 1);
+    if (!*text) return ERR_NO_MEMORY;
+    char *end = strcpy(*text, start) + strlen(start);
+    for (int i = 0; i < count; i++) {
+        if (!marked[i]) continue;
+        int result = entry_path(i, end);
+        if (result < 0) {
+            free(*text);
+            return result;
         }
-        if (result == 0) result = copy_text(text, (size_t)(end - text - 1));
+        end   += strlen(end);
+        *end++ = PATH_SEPARATOR;
+    }
+    return (int)(end - *text - 1);               /* without the last separator */
+}
+
+static void copy_marked(int cut) {
+    char *text;
+    int   result = marked_paths(cut ? CUT : "", &text);
+    if (result >= 0) {
+        result = copy_text(text, (size_t)result);
         free(text);
     }
     if (result < 0) {
@@ -607,23 +602,18 @@ static void paste(void) {
     int cut = strncmp(text, CUT, strlen(CUT)) == 0;
     char (*names)[PATH_MAX] = NULL;
     int most = 1;
-    for (int i = 0; i < length; i++) most += text[i] == SEPARATOR;
+    for (int i = 0; i < length; i++) most += text[i] == PATH_SEPARATOR;
     if (length) names = malloc((size_t)most * PATH_MAX);
 
     strcpy(message, cut ? "Moving..." : "Copying...");
     draw();
     message[0] = '\0';
-    for (char *start = text + (cut ? strlen(CUT) : 0); names && start && result >= 0; ) {
+    for (char *rest = text + (cut ? strlen(CUT) : 0); names && result >= 0 && next_path(&rest, path); ) {
         file_info_t info;
-        char *end = strchr(start, SEPARATOR);
-        if (end) *end = '\0';
-        if (start[0] == '/' && start[1] && path_resolve("/", start, path) == 0 &&
-            file_info(path, &info) == 0) {
-            found++;
-            result = paste_one(path, cut, name);
-            if (result > 0) strcpy(names[pasted++], name);
-        }
-        start = end ? end + 1 : NULL;
+        if (file_info(path, &info) < 0) continue;
+        found++;
+        result = paste_one(path, cut, name);
+        if (result > 0) strcpy(names[pasted++], name);
     }
     free(text);
 
@@ -810,69 +800,65 @@ static void click(int x, int y, int modifiers) {
     last_time = uptime_ms();
 }
 
-static void drag(int x, int y) {
-    if (held_row < 0) return;
-    int dx = x - held_x, dy = y - held_y;
-    if (dx * dx + dy * dy > DRAG_DISTANCE * DRAG_DISTANCE && !is_in_trash(directory) &&
-        !is_trash(directory)) dragging = 1;
+/* From here on, the kernel moves them along with the pointer */
+static void drag_marked(int x, int y) {
+    int   dx = x - held_x, dy = y - held_y;
+    char *text, label[PATH_MAX + 16] = "";
+    if (held_row < 0 || dx * dx + dy * dy <= DRAG_DISTANCE * DRAG_DISTANCE) return;
+    held_row = -1;
+    add_marked(label);
+    int result = marked_paths("", &text);
+    if (result >= 0) {
+        result = start_drag(text, (size_t)result, label);
+        free(text);
+    }
+    if (result < 0) {
+        say(label, result);
+        return;
+    }
+    our_drag  = 1;
+    drag_time = uptime_ms();
+}
+
+/* Mark the files that were dropped into the open directory */
+static void mark_dropped(void) {
+    char *text, path[PATH_MAX], other[PATH_MAX];
+    if (dropped_paths(&text) < 0) return;
+    select_only(-1);
+    load(NULL);
+    for (char *rest = text; next_path(&rest, path); ) {
+        const char *name = path_split(path, other);
+        for (int i = 0; i < count; i++) marked[i] |= strcmp(entries[i].name, name) == 0;
+    }
+    free(text);
+    selected = anchor = first_marked();
+    keep_in_view();
+}
+
+static void drop(int x, int y) {
+    char target[PATH_MAX];
     drag_x = x;
     drag_y = y;
-}
-
-/* Move the marked entries into another directory */
-static void move_marked(const char *target) {
-    char from[PATH_MAX], to[PATH_MAX], text[PATH_MAX + 16] = "", problem[PATH_MAX] = "";
-    int at = first_marked(), error = 0;
-    add_marked(text);
-    strcpy(message, "Moving...");
-    draw();
-    message[0] = '\0';
-    for (int i = 0; i < count && !error; i++) {
-        if (!marked[i]) continue;
-        int result = entry_path(i, from);
-        if (result == 0 && is_needed(from)) {
-            strcpy(message, entry_name(i));
-            strcat(message, ": MiniOS needs this folder");
-            break;
-        }
-        if (result == 0 && path_resolve(target, entry_name(i), to) < 0) result = ERR_PATH_TOO_LONG;
-        if (result == 0) result = move_file(from, to);
-        /* In a search, it can have moved together with its directory */
-        if (result < 0 && result != ERR_NOT_FOUND) {
-            error = result;
-            strcpy(problem, entry_name(i));
-        } else {
-            marked[i] = 0;
-        }
-    }
-    after_removal(at);
-    if (error) {
-        say(problem, error);
-    } else if (!message[0]) {
-        strcpy(message, text);
-        strcat(message, ": moved to ");
-        strcat(message, target);
-    }
-}
-
-static void release(void) {
-    char target[PATH_MAX];
-    int  row = held_row, was_dragging = dragging, onto = -1, action = -1;
-    if (dragging) {
-        onto   = drop_row();
-        action = drop_button();
-    }
-    held_row = -1;
-    dragging = 0;
-    if (row >= 0 && !was_dragging) select_only(row);
-    if (onto >= 0) {
-        if (entry_path(onto, target) == 0) move_marked(target);
+    int row = drop_row(), action = drop_button(), at = first_marked(), into_this = 0;
+    drag_x = drag_y = -1;
+    our_drag = 0;
+    if (row >= 0) {
+        if (entry_path(row, target) < 0) return;
     } else if (action == UP) {
         path_split(directory, target);
-        move_marked(target);
     } else if (action == GO_TO_TRASH) {
-        delete_marked(0);
+        strcpy(target, TRASH);
+    } else if (y >= LIST_TOP && !looking_for[0]) {
+        strcpy(target, directory);
+        into_this = 1;
+    } else {
+        return;
     }
+    strcpy(message, "Moving...");
+    draw();
+    int moved = move_dropped(target, message);
+    if (into_this && moved > 0) mark_dropped();
+    else after_removal(at);
 }
 
 static void right_click(int x, int y) {
@@ -932,7 +918,8 @@ int main(int argc, char **argv) {
         task_result_t ended;
         draw();
         do {
-            result = next_event(&event, REFRESH_MS);
+            int soon = our_drag || uptime_ms() - drag_time < REFRESH_MS;
+            result = next_event(&event, soon ? DROPPED_MS : REFRESH_MS);
         } while (result > 0 && event.type == EVENT_MOUSE_MOVE && !menu.open && held_row < 0);
 
         while (collect(&ended) > 0) { }          /* programs we started */
@@ -949,21 +936,29 @@ int main(int argc, char **argv) {
             continue;
         }
         if (event.type == EVENT_MOUSE_UP) {
-            release();
+            if (held_row >= 0) select_only(held_row);
+            held_row  = -1;
+            our_drag  = 0;
+            drag_time = uptime_ms();
+            continue;
+        }
+        if (event.type == EVENT_DRAG) {
+            drag_x = event.x;
+            drag_y = event.y;
+            continue;
+        }
+        if (event.type == EVENT_DROP) {
+            mode = BROWSING;
+            menu.open = 0;
+            drop(event.x, event.y);
             continue;
         }
         if (event.type == EVENT_MOUSE_MOVE && !menu.open) {
-            drag(event.x, event.y);
+            drag_marked(event.x, event.y);
             continue;
         }
         message[0] = '\0';
-        if (event.type == EVENT_KEY || event.type == EVENT_RIGHT_DOWN) {
-            held_row = -1;                       /* stop dragging */
-            if (dragging) {
-                dragging = 0;
-                continue;
-            }
-        }
+        if (event.type == EVENT_KEY || event.type == EVENT_RIGHT_DOWN) held_row = -1;
         if (event.type == EVENT_RIGHT_DOWN) {
             right_click(event.x, event.y);
             continue;

@@ -296,12 +296,23 @@ int beep(int frequency, int ms) {
  * -------------------------------------------------------------------------- */
 int copy_text(const char *text, size_t length) { return CALL(SYS_COPY, text, length, 0, 0); }
 
-int paste_text(char **text) {
-    /* Somebody else can copy another text between the two calls */
+int start_drag(const char *paths, size_t length, const char *label) {
+    return CALL(SYS_DRAG, paths, length, label, 0);
+}
+
+void notice(const char *text) {
+    char shown[60];                              /* more does not fit */
+    strncpy(shown, text, sizeof(shown) - 1);
+    shown[sizeof(shown) - 1] = '\0';
+    CALL(SYS_NOTICE, shown, 0, 0, 0);
+}
+
+static int get_shared_text(int number, char **text) {
+    /* Somebody else can put another text there between the two calls */
     for (int size = 1024; ; ) {
         *text = malloc((size_t)size + 1);
         if (!*text) return ERR_NO_MEMORY;
-        int length = CALL(SYS_PASTE, *text, size, 0, 0);
+        int length = CALL(number, *text, size, 0, 0);
         if (length >= 0 && length <= size) {
             (*text)[length] = '\0';
             return length;
@@ -311,6 +322,9 @@ int paste_text(char **text) {
         size = length;
     }
 }
+
+int paste_text(char **text)     { return get_shared_text(SYS_PASTE, text); }
+int dropped_paths(char **paths) { return get_shared_text(SYS_DROPPED, paths); }
 
 /* --------------------------------------------------------------------------
  * Files
@@ -384,6 +398,14 @@ static int starts_with(const char *path, const char *start) {
         if (a != b) return 0;
     }
     return 1;
+}
+
+int is_system_directory(const char *path) {
+    static const char *const names[] = {"/", "/bin", "/root", "/desktop", "/trash"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        if (same_path(path, names[i])) return 1;
+    }
+    return 0;
 }
 
 int same_path(const char *a, const char *b) {

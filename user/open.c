@@ -13,6 +13,7 @@ int main(int argc, char **argv) {
     int result = path_resolve("/", name, path) < 0 ? ERR_PATH_TOO_LONG : open_path(path);
     if (result < 0) {
         printf("open: %s: %s.\n", name, error_text(result));
+        notice(error_text(result));
         return 1;
     }
     return 0;

@@ -56,6 +56,10 @@ int      volume(int percent);                    /* -1 = only tell it */
 int      copy_text(const char *text, size_t length);
 int      paste_text(char **text);                /* adds a '\0'; free() it. Returns the length */
 
+/* Files that are dragged with the mouse, see SYS_DRAG */
+int      start_drag(const char *paths, size_t length, const char *label);
+int      dropped_paths(char **paths);            /* like paste_text() */
+
 /* Files */
 int      file_size(const char *path);
 int      read_file(const char *path, uint32_t offset, void *buffer, size_t size);
@@ -67,6 +71,7 @@ int      is_directory(const char *path);
 int      create_file(const char *path);
 int      make_directory(const char *path);
 int      delete_file(const char *path);              /* or empty directory */
+int      is_system_directory(const char *path);   /* /bin, /root, /desktop, /trash: they have to stay */
 int      copy_file(const char *from, const char *to);   /* or a whole directory. Both
                                                    paths start with '/'; `to` must not exist */
 int      delete_all(const char *path);               /* also a directory that is not empty */
@@ -106,6 +111,7 @@ void     zone_text(char *text, int zone);         /* e.g. "UTC+5:30", for a time
                                                     Needs up to 10 characters */
 int      get_screen(screen_info_t *screen);
 int      show_wallpaper(const uint32_t *pixels, int width, int height);   /* see picture.h */
+void     notice(const char *text);                /* above the taskbar for a few seconds */
 void     power_off(void);
 void     restart(void);
 

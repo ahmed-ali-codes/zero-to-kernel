@@ -64,6 +64,8 @@ int      dropped_paths(char **paths);            /* like paste_text() */
 int      file_size(const char *path);
 int      read_file(const char *path, uint32_t offset, void *buffer, size_t size);
 int      write_file(const char *path, const void *data, size_t size);
+int      append_file(const char *path, const void *data, size_t size, uint32_t expected);
+                                   /* add to the end; `expected`: how large it will get */
 int      load_file(const char *path, char **text);   /* adds a '\0'; free() it.
                                                         Returns the size */
 int      file_info(const char *path, file_info_t *info);
@@ -74,6 +76,10 @@ int      delete_file(const char *path);              /* or empty directory */
 int      is_system_directory(const char *path);   /* /bin, /root, /desktop, /trash: they have to stay */
 int      copy_file(const char *from, const char *to);   /* or a whole directory. Both
                                                    paths start with '/'; `to` must not exist */
+void     watch_copying(int (*step)(uint32_t kb));   /* call this for each piece that is
+                                                   copied. If it does not return 0, copying
+                                                   stops with ERR_STOPPED and leaves nothing */
+uint32_t size_in_kb(const char *path);             /* also of all files in a directory */
 int      delete_all(const char *path);               /* also a directory that is not empty */
 int      free_name(const char *directory, const char *name, char *path);
                                    /* `path` becomes the path for a new file: if there

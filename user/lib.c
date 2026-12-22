@@ -128,6 +128,7 @@ const char *error_text(int error) {
         case ERR_NO_GRAPHICS:   return "needs graphics, but MiniOS runs in text mode";
         case ERR_TOO_MANY:      return "too many are open";
         case ERR_NO_SOUND:      return "no sound card";
+        case ERR_STOPPED:       return "stopped";
         case ERR_UNSAVED:       return "there is unsaved work";
         case ERR_INTO_ITSELF:   return "cannot be put into itself";
         default:                return "not possible";
@@ -353,6 +354,9 @@ int is_directory(const char *path) {
     return file_info(path, &info) == 0 && info.is_dir;
 }
 
+int append_file(const char *path, const void *data, size_t size, uint32_t expected) {
+    return CALL(SYS_APPEND, path, data, size, expected);
+}
 int load_file(const char *path, char **text) {
     int size = file_size(path);
     if (size < 0) return size;
@@ -443,17 +447,50 @@ int free_name(const char *directory, const char *name, char *path) {
     return ERR_EXISTS;
 }
 
+#define COPY_PIECE  (256 * 1024)
+
+static int (*copy_step)(uint32_t kb) = NULL;
+
+void watch_copying(int (*step)(uint32_t kb)) { copy_step = step; }
+
+/* In pieces, so that files can be larger than the free memory and other programs
+ * can use the disk in between */
 static int copy_one(const char *from, const char *to) {
-    char *data;
-    int size = load_file(from, &data);
+    int size = file_size(from), done = 0;
     if (size < 0) return size;
+    char *piece = malloc(size < COPY_PIECE ? (size_t)size + 1 : COPY_PIECE);
+    if (!piece) return ERR_NO_MEMORY;
     int result = create_file(to);
-    if (result == 0) {
-        result = write_file(to, data, (size_t)size);
-        if (result < 0) delete_file(to);
+    if (result < 0) {
+        free(piece);
+        return result;
     }
-    free(data);
-    return result < 0 ? result : 0;
+    while (result == 0 && done < size) {
+        int n = size - done < COPY_PIECE ? size - done : COPY_PIECE;
+        result = read_file(from, (uint32_t)done, piece, (size_t)n);
+        if (result >= 0) result = result == n ? append_file(to, piece, (size_t)n, (uint32_t)size) : ERR_IO;
+        if (result >= 0) result = copy_step && copy_step(((uint32_t)n + 1023) / 1024) ? ERR_STOPPED : 0;
+        done += n;
+    }
+    if (result < 0) delete_file(to);
+    free(piece);
+    return result;
+}
+
+uint32_t size_in_kb(const char *path) {
+    file_info_t *entries, info;
+    char inside[PATH_MAX];
+    uint32_t total = 0;
+    if (file_info(path, &info) < 0) return 0;
+    if (!info.is_dir) return ((uint32_t)info.size + 1023) / 1024;
+    int count = read_directory(path, &entries);
+    if (count < 0) return 0;
+    for (int i = 0; i < count; i++) {
+        if (!entries[i].is_dir) total += ((uint32_t)entries[i].size + 1023) / 1024;
+        else if (path_resolve(path, entries[i].name, inside) == 0) total += size_in_kb(inside);
+    }
+    free(entries);
+    return total;
 }
 
 int delete_all(const char *path) {

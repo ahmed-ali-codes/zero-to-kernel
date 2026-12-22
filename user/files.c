@@ -34,6 +34,7 @@
 #define ROWS        ((HEIGHT - LIST_TOP - STATUS) / ROW)
 #define DOUBLE_MS   450
 #define REFRESH_MS  2000
+#define SHOW_COPY_MS 300                      /* no progress for shorter copies */
 #define DROPPED_MS  200                       /* soon after dragging something away */
 #define DRAG_DISTANCE  6                      /* less is only a click */
 #define FIND_WIDTH  150                       /* the search box in the path line */
@@ -68,12 +69,15 @@ static int          drag_x = -1, drag_y = -1; /* files are held over this point 
 static int          our_drag = 0;             /* they are the marked ones */
 static uint32_t     drag_time = 0;            /* when we started that */
 
-static enum { BROWSING, NAMING, RENAMING, SEARCHING, DELETING, EMPTYING, REPLACING } mode = BROWSING;
+static enum { BROWSING, NAMING, RENAMING, SEARCHING, DELETING, EMPTYING, REPLACING,
+              COPYING } mode = BROWSING;
 static char         new_name[PATH_MAX];
 
 static transfer_t   transfer;                 /* files that come from somewhere else */
 static int          transfer_at;              /* first marked row before it */
 static int          from_clipboard;
+static uint32_t     copy_start;               /* when copying began */
+static int          close_later = 0;          /* closed while files were copied */
 
 /* The clipboard has CUT if the files are to be moved, then the paths with
  * PATH_SEPARATOR between them. It is no line break: pasted in a terminal, that would
@@ -245,6 +249,8 @@ static void draw_path_line(const surface_t *s) {
     draw_text(s, box.x + 10, box.y + 2, "Search (Ctrl+F)", FAINT);
 }
 
+static rect_t cancel_button(void) { return rect(WIDTH - 80, HEIGHT - STATUS + 2, 72, STATUS - 4); }
+
 static void draw(void) {
     const surface_t *s = &window.surface;
     draw_rect(s, s->clip, BACKGROUND);
@@ -280,6 +286,10 @@ static void draw(void) {
         strcpy(text, path_split(transfer.path, origin));
         if (strlen(text) > 16) strcpy(text + 14, "..");
         strcat(text, " is taken. Y: replace  N: skip  A: replace all  Esc: stop");
+    } else if (mode == COPYING) {
+        strcpy(text, "Copying: ");
+        itoa(transfer_percent(&transfer), text + strlen(text), 10);
+        strcat(text, "%");
     } else if (message[0]) {
         strcpy(text, message);
     } else if (is_trash(directory) && selected >= 0 && count_marked() == 1 &&
@@ -296,8 +306,15 @@ static void draw(void) {
         if (looking_for[0] && count == FIND_MAX) strcat(text, ", there may be more");
         if (count > ROWS) strcat(text, "  (scroll for more)");
     }
-    draw_rect(s, status, mode == BROWSING ? BAR : 0x8A3B12);
+    draw_rect(s, status, mode == BROWSING || mode == COPYING ? BAR : 0x8A3B12);
     draw_text(s, 10, status.y + 5, text, 0xFFFFFF);
+    if (mode == COPYING) {
+        rect_t bar = rect(130, status.y + 7, WIDTH - 130 - 92, STATUS - 14);
+        draw_rect(s, bar, BACKGROUND);
+        bar.width = bar.width * transfer_percent(&transfer) / 100;
+        draw_rect(s, bar, SELECTED);
+        draw_button(s, cancel_button(), "Cancel", 0);
+    }
     menu_draw(s, &menu);
     window_show(&window);
 }
@@ -586,16 +603,39 @@ static void copy_marked(int cut) {
     strcat(message, cut ? ": go to a folder and paste to move" : ": can be pasted now");
 }
 
+/* Called for each piece that is copied. Returns 1 to stop. */
+static int show_progress(void) {
+    static uint32_t last = 0;
+    event_t e;
+    while (next_event(&e, 0) > 0) {
+        if (e.type == EVENT_CLOSE) close_later = 1;
+        if (e.type == EVENT_CLOSE || (e.type == EVENT_KEY && e.key == KEY_ESC)) return 1;
+        if (e.type == EVENT_MOUSE_DOWN && mode == COPYING && rect_has(cancel_button(), e.x, e.y)) return 1;
+        if (e.type == EVENT_RESIZE) {
+            window_resized(&window, &e);
+            keep_in_view();
+            draw();
+        }
+    }
+    uint32_t now = uptime_ms();
+    if (now - copy_start < SHOW_COPY_MS || now - last < 100) return 0;
+    last = now;
+    mode = COPYING;
+    draw();
+    return 0;
+}
+
 /* Move or copy until the end, or until the user has to decide */
 static void go_on(void) {
     mode = BROWSING;
     strcpy(message, transfer.how == MOVE ? "Moving..." : "Copying...");
     draw();
     message[0] = '\0';
-    if (transfer_run(&transfer)) {
-        mode = REPLACING;
-        return;
-    }
+    copy_start = uptime_ms();
+    transfer.progress = show_progress;
+    int asking = transfer_run(&transfer);
+    mode = asking ? REPLACING : BROWSING;
+    if (asking) return;
     if (transfer.done && same_path(transfer.directory, directory) && !looking_for[0]) {
         select_only(-1);
         load(NULL);
@@ -915,6 +955,7 @@ int main(int argc, char **argv) {
         draw();
         do {
             int soon = our_drag || uptime_ms() - drag_time < REFRESH_MS;
+            if (close_later) return 0;
             result = next_event(&event, soon ? DROPPED_MS : REFRESH_MS);
         } while (result > 0 && event.type == EVENT_MOUSE_MOVE && !menu.open && held_row < 0);
 

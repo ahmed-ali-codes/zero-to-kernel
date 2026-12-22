@@ -7,6 +7,9 @@
  *     result = transfer_start(&t, paths, directory, how);
  *     while (transfer_run(&t)) transfer_answer(&t, <key the user pressed>);
  *     show t.message, then transfer_end(&t)
+ *
+ * Before transfer_run(), t.progress can be set. It is called again and again while
+ * files are copied. If it does not return 0, copying stops.
  * ============================================================================ */
 
 #ifndef DROPPED_H
@@ -36,6 +39,8 @@ typedef struct {
     int   again;                /* its turn is not over */
     int   replace, replace_all; /* what the user has answered */
     int   found, done, replaced, from_trash;
+    int (*progress)(void);      /* or NULL */
+    uint32_t total_kb, copied_kb;
     int   result;               /* 0, or the error that ended it */
     char  message[2 * PATH_MAX + 80];
 } transfer_t;
@@ -55,6 +60,9 @@ void transfer_answer(transfer_t *t, int key);
 
 /* Is this the name of something that has been moved or copied? */
 int  transfer_has(const transfer_t *t, const char *name);
+
+/* How much is copied, 0-100 */
+int  transfer_percent(const transfer_t *t);
 
 void transfer_end(transfer_t *t);
 

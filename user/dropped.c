@@ -97,6 +97,10 @@ static int transfer_one(transfer_t *t, char *new_name) {
 
 static void describe(transfer_t *t, const char *last) {
     char *message = t->message;
+    if (t->result == ERR_STOPPED) {
+        strcpy(message, "Stopped. ");
+        message += strlen(message);
+    }
     if (t->done == 0) return;
     if (t->done > 1) {
         itoa(t->done, message, 10);
@@ -113,7 +117,29 @@ static void describe(transfer_t *t, const char *last) {
     if (t->replaced) strcat(message, t->replaced == 1 ? ", old one in the trash" : ", old ones in the trash");
 }
 
-int transfer_run(transfer_t *t) {
+int transfer_percent(const transfer_t *t) {
+    if (t->copied_kb >= t->total_kb) return 100;
+    return t->total_kb < 1000000 ? (int)(t->copied_kb * 100 / t->total_kb)
+                                 : (int)(t->copied_kb / (t->total_kb / 100));
+}
+
+static transfer_t *running;
+
+static int copied_piece(uint32_t kb) {
+    running->copied_kb += kb;
+    return running->progress ? running->progress() : 0;
+}
+
+/* next_path() changes the list, so give it a copy */
+static void count_total(transfer_t *t) {
+    char path[PATH_MAX], *list = malloc(strlen(t->paths) + 1), *rest = list;
+    if (!list) return;
+    strcpy(list, t->paths);
+    while (next_path(&rest, path)) t->total_kb += size_in_kb(path);
+    free(list);
+}
+
+static int run(transfer_t *t) {
     char name[PATH_MAX] = "", last[PATH_MAX] = "";
     if (t->names_size) strcpy(last, t->names + t->names_size - PATH_MAX);
     while (t->again || next_path(&t->rest, t->path)) {
@@ -129,6 +155,10 @@ int transfer_run(transfer_t *t) {
         t->replace = 0;
         if (result < 0) {
             t->result = result;
+            if (result == ERR_STOPPED) {
+                describe(t, last);
+                break;
+            }
             strcpy(t->message, name);
             strcat(t->message, ": ");
             strcat(t->message, error_text(result));
@@ -146,10 +176,23 @@ int transfer_run(transfer_t *t) {
     return 0;
 }
 
+int transfer_run(transfer_t *t) {
+    if (t->how == MOVE) return run(t);
+    if (!t->total_kb && t->rest == t->paths) count_total(t);
+    running = t;
+    watch_copying(copied_piece);
+    set_unsaved(1);                                /* half a copy is of no use */
+    int asking = run(t);
+    set_unsaved(0);
+    watch_copying(NULL);
+    return asking;
+}
+
 void transfer_answer(transfer_t *t, int key) {
     if (key == 'y' || key == 'Y') t->replace = 1;
     else if (key == 'a' || key == 'A') t->replace_all = 1;
     else if (key != 'n' && key != 'N') t->rest = NULL;
+    else if (t->how != MOVE) t->copied_kb += size_in_kb(t->path);
     t->again = t->replace || t->replace_all;
 }
 

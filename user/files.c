@@ -4,8 +4,12 @@
  * other files in Notepad. Sounds are played, pictures shown.
  *
  * Ctrl+C, Ctrl+X and Ctrl+V copy and move. The path of the file goes to the
- * clipboard that all programs share, so this works between two windows. */
+ * clipboard that all programs share, so this works between two windows.
+ *
+ * Delete moves to the trash, see trash.h. Shift+Delete and Delete in the trash
+ * delete for good. */
 
+#include "trash.h"
 #include "window.h"
 
 #define WIDTH       window.surface.width
@@ -34,21 +38,40 @@ static file_info_t *entries = NULL;
 static int          count = 0;
 static int          selected = -1;
 static int          first = 0;                /* row at the top of the list */
-static char         message[PATH_MAX + 80] = "";
+static char         message[2 * PATH_MAX + 80] = "";
+static int          trash_error = 0;           /* why it has to be deleted for good */
 
-static enum { BROWSING, NAMING, RENAMING, DELETING } mode = BROWSING;
+static enum { BROWSING, NAMING, RENAMING, DELETING, EMPTYING } mode = BROWSING;
 static char         new_name[PATH_MAX];
 
 #define CUT "cut:"                            /* before the path in the clipboard */
 
-enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, BUTTONS };
+enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, GO_TO_TRASH,
+       RESTORE, EMPTY, BUTTONS };
 static const char *const labels[BUTTONS] = {"Up", "New folder", "Delete", "Open",
-                                            "Copy", "Cut", "Paste", "Rename"};
+                                            "Copy", "Cut", "Paste", "Rename", "Trash",
+                                            "Restore", "Empty trash"};
 
+/* The buttons for the current directory, from left to right */
+static const signed char normal_buttons[] = {UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING,
+                                             PASTE, RENAME, GO_TO_TRASH, -1};
+static const signed char trash_buttons[]  = {UP, RESTORE, DELETE, OPEN, COPY, EMPTY, -1};
+static const signed char inside_buttons[] = {UP, DELETE, OPEN, COPY, -1};
+
+static const signed char *buttons(void) {
+    if (is_trash(directory)) return trash_buttons;
+    return is_in_trash(directory) ? inside_buttons : normal_buttons;
+}
+
+/* The place of a button; empty if it is not there now */
 static rect_t button(int index) {
     int x = 8;
-    for (int i = 0; i < index; i++) x += (int)strlen(labels[i]) * FONT_WIDTH + 26;
-    return rect(x, 6, (int)strlen(labels[index]) * FONT_WIDTH + 20, TOOLBAR - 12);
+    for (const signed char *b = buttons(); *b >= 0; b++) {
+        int width = (int)strlen(labels[*b]) * FONT_WIDTH + 20;
+        if (*b == index) return rect(x, 6, width, TOOLBAR - 12);
+        x += width + 6;
+    }
+    return rect(0, 0, 0, 0);
 }
 
 /* --------------------------------------------------------------------------
@@ -79,7 +102,9 @@ static void draw(void) {
     const surface_t *s = &window.surface;
     draw_rect(s, s->clip, BACKGROUND);
     draw_rect(s, rect(0, 0, WIDTH, TOOLBAR), BAR);
-    for (int i = 0; i < BUTTONS; i++) draw_button(s, button(i), labels[i], 0);
+    for (const signed char *b = buttons(); *b >= 0; b++) {
+        draw_button(s, button(*b), labels[*b], 0);
+    }
     draw_rect(s, rect(0, TOOLBAR, WIDTH, PATH_LINE), 0xD5DAE1);
     draw_text(s, 10, TOOLBAR + 4, directory, TEXT);
 
@@ -87,17 +112,29 @@ static void draw(void) {
     if (count == 0) draw_text(s, 32, LIST_TOP + 8, "(empty)", FAINT);
 
     rect_t status = rect(0, HEIGHT - STATUS, WIDTH, STATUS);
-    char text[PATH_MAX + 80];
+    char text[2 * PATH_MAX + 80], origin[PATH_MAX];
     if (mode == NAMING || mode == RENAMING) {
         strcpy(text, mode == NAMING ? "New folder: " : "New name: ");
         strcat(text, new_name);
         strcat(text, "_");
     } else if (mode == DELETING) {
-        strcpy(text, "Delete \"");
+        text[0] = '\0';
+        if (trash_error) {
+            strcpy(text, "Trash: ");
+            strcat(text, error_text(trash_error));
+            strcat(text, ". ");
+        }
+        strcat(text, "Y: delete \"");
         strcat(text, entries[selected].name);
-        strcat(text, "\"?  Y: yes   any other key: no");
+        strcat(text, "\" for good   any other key: no");
+    } else if (mode == EMPTYING) {
+        strcpy(text, "Y: delete everything in the trash for good   any other key: no");
     } else if (message[0]) {
         strcpy(text, message);
+    } else if (is_trash(directory) && selected >= 0 &&
+               trash_origin(entries[selected].name, origin) == 0) {
+        strcpy(text, "Was ");
+        strcat(text, origin);
     } else {
         itoa(count, text, 10);
         strcat(text, count == 1 ? " item" : " items");
@@ -138,6 +175,13 @@ static void load(const char *name) {
     selected = -1;
     if (result < 0) say(directory, result);
 
+    /* The list of old places is no business of the user */
+    for (int i = 0; is_trash(directory) && i < count; i++) {
+        if (strcmp(entries[i].name, TRASH_PLACES) != 0) continue;
+        count--;
+        for (; i < count; i++) entries[i] = entries[i + 1];
+    }
+
     /* Directories first; both parts are already sorted by name */
     for (int i = 0, directories = 0; i < count; i++) {
         if (!entries[i].is_dir) continue;
@@ -175,7 +219,8 @@ static void go_up(void) {
 /* These open their own window; the others need a terminal */
 static int has_window(const char *name) {
     static const char *const names[] = {"files", "notepad", "clock", "snake",
-                                        "settings", "pictures", "paint"};
+                                        "settings", "pictures", "paint",
+                                        "calculator"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
         if (strcmp(name, names[i]) == 0) return 1;
     }
@@ -216,18 +261,84 @@ static void open_selected(void) {
     if (result < 0) say(e->name, result);
 }
 
-static void delete_selected(void) {
-    char path[PATH_MAX];
-    int result = path_resolve(directory, entries[selected].name, path);
-    if (result == 0) result = delete_file(path);
-    if (result < 0) {
-        say(entries[selected].name, result);
-        return;
-    }
+/* The selected entry is gone: select the next one */
+static void after_removal(void) {
     int at = selected;
     load(NULL);
     selected = at < count ? at : count - 1;
     keep_in_view();
+}
+
+static void delete_for_good(void) {
+    char path[PATH_MAX], name[PATH_MAX];
+    strcpy(name, entries[selected].name);
+    strcpy(message, "Deleting...");
+    draw();
+    message[0] = '\0';
+    int result = path_resolve(directory, name, path) < 0 ? ERR_PATH_TOO_LONG : delete_all(path);
+    if (result < 0) {
+        load(NULL);                              /* some of it may be gone */
+        say(name, result);
+        return;
+    }
+    after_removal();
+}
+
+/* Move to the trash. If that is not possible or not wanted, ask first. */
+static void delete_selected(int for_good) {
+    char path[PATH_MAX];
+    const char *name = entries[selected].name;
+    if (path_resolve(directory, name, path) < 0) {
+        say(name, ERR_PATH_TOO_LONG);
+        return;
+    }
+    if (same_path(path, "/bin") || same_path(path, "/root")) {
+        strcpy(message, name);
+        strcat(message, ": MiniOS needs this folder");
+        return;
+    }
+    trash_error = 0;
+    if (is_trash(path)) {
+        mode = EMPTYING;
+        return;
+    }
+    if (!for_good && !is_in_trash(path)) {
+        trash_error = trash_put(path);
+        if (trash_error == 0) {
+            char gone[PATH_MAX];
+            strcpy(gone, name);
+            after_removal();
+            strcpy(message, gone);
+            strcat(message, ": moved to the trash");
+            return;
+        }
+    }
+    mode = DELETING;
+}
+
+static void empty_trash(void) {
+    strcpy(message, "Deleting...");
+    draw();
+    message[0] = '\0';
+    int result = trash_empty();
+    if (is_trash(directory)) make_directory(TRASH);        /* we are still in it */
+    load(NULL);
+    keep_in_view();
+    if (result < 0) say("Trash", result);
+    else strcpy(message, "The trash is empty");
+}
+
+static void restore_selected(void) {
+    char name[PATH_MAX], path[PATH_MAX];
+    strcpy(name, entries[selected].name);
+    int result = trash_restore(name, path);
+    if (result < 0) {
+        say(name, result);
+        return;
+    }
+    after_removal();
+    strcpy(message, "Restored: ");
+    strcat(message, path);
 }
 
 static void make_folder(void) {
@@ -271,27 +382,6 @@ static void copy_selected(int cut) {
     strcat(message, cut ? ": go to a folder and paste to move it" : ": can be pasted now");
 }
 
-/* A name for a copy in the current directory: if "a.txt" exists already, the
- * next one is "a 2.txt". `path` gets the whole path. Returns 0 or an error. */
-static int find_free_name(const char *name, char *path) {
-    const char *dot = strrchr(name, '.');
-    size_t length = dot && dot != name ? (size_t)(dot - name) : strlen(name);
-    if (path_resolve(directory, name, path) < 0) return ERR_PATH_TOO_LONG;
-    for (int number = 2; number < 1000; number++) {
-        file_info_t info;
-        char        other[PATH_MAX + 16] = "", digits[12];
-        int result = file_info(path, &info);
-        if (result < 0) return result == ERR_NOT_FOUND ? 0 : result;
-        strncat(other, name, length);
-        strcat(other, " ");
-        itoa(number, digits, 10);
-        strcat(other, digits);
-        strcat(other, name + length);
-        if (path_resolve(directory, other, path) < 0) return ERR_PATH_TOO_LONG;
-    }
-    return ERR_EXISTS;
-}
-
 static void paste(void) {
     char *text, from[PATH_MAX], to[PATH_MAX], parent[PATH_MAX];
     file_info_t info;
@@ -320,7 +410,7 @@ static void paste(void) {
         result = path_resolve(directory, name, to) < 0 ? ERR_PATH_TOO_LONG : move_file(from, to);
         if (result == 0) copy_text("", 0);        /* its old path is no use any more */
     } else {
-        result = find_free_name(name, to);
+        result = free_name(directory, name, to);
         if (result == 0) result = copy_file(from, to);
     }
     if (result < 0) {
@@ -332,9 +422,17 @@ static void paste(void) {
 }
 
 static void press_button(int index) {
+    if (rect_is_empty(button(index))) return;
+    if (index == GO_TO_TRASH) {
+        int result = is_directory(TRASH) ? 0 : make_directory(TRASH);
+        if (result < 0) say("Trash", result);
+        else go_to(TRASH, NULL);
+    }
+    if (index == RESTORE && selected >= 0) restore_selected();
+    if (index == EMPTY && count > 0) mode = EMPTYING;
     if (index == UP) go_up();
     if (index == OPEN) open_selected();
-    if (index == DELETE && selected >= 0) mode = DELETING;
+    if (index == DELETE && selected >= 0) delete_selected(0);
     if (index == COPY && selected >= 0) copy_selected(0);
     if (index == CUTTING && selected >= 0) copy_selected(1);
     if (index == PASTE) paste();
@@ -375,14 +473,17 @@ static void select_entry(int index) {
     keep_in_view();
 }
 
-static void press_key(int key) {
+static void press_key(int key, int shift) {
     if (mode == NAMING || mode == RENAMING) {
         type_name(key);
         return;
     }
-    if (mode == DELETING) {
+    if (mode == DELETING || mode == EMPTYING) {
+        int emptying = mode == EMPTYING;
         mode = BROWSING;
-        if (key == 'y' || key == 'Y') delete_selected();
+        if (key != 'y' && key != 'Y') return;
+        if (emptying) empty_trash();
+        else delete_for_good();
         return;
     }
     switch (key) {
@@ -392,7 +493,9 @@ static void press_key(int key) {
         case KEY_PAGE_DOWN:  select_entry(selected + ROWS); break;
         case KEY_ENTER:      open_selected();               break;
         case KEY_BACKSPACE:  go_up();                       break;
-        case KEY_DELETE:     press_button(DELETE);          break;
+        case KEY_DELETE:
+            if (selected >= 0) delete_selected(shift);
+            break;
         case KEY_F2:         press_button(RENAME);          break;
     }
 }
@@ -435,12 +538,12 @@ static void scroll(int steps) {
 int main(int argc, char **argv) {
     char start[PATH_MAX];
     if (argc < 2 || path_resolve("/", argv[1], start) < 0) strcpy(start, "/");
-    int result = window_open(&window, "Files", 560, 420);
+    int result = window_open(&window, "Files", 610, 420);
     if (result < 0) {
         printf("files: %s.\n", error_text(result));
         return 1;
     }
-    window_resizable(&window, 540, 200);
+    window_resizable(&window, 606, 200);
     go_to(start, NULL);
 
     for (;;) {
@@ -466,7 +569,7 @@ int main(int argc, char **argv) {
         message[0] = '\0';
         if (event.type == EVENT_KEY) {
             if (event.modifiers & MOD_CTRL) press_ctrl(event.key);
-            else press_key(event.key);
+            else press_key(event.key, event.modifiers & MOD_SHIFT);
         }
         if (event.type == EVENT_MOUSE_DOWN) click(event.x, event.y);
         if (event.type == EVENT_SCROLL) scroll(event.key);

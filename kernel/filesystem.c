@@ -8,6 +8,7 @@
 
 #include "../include/filesystem.h"
 #include "../include/ata.h"
+#include "../include/icons.h"
 #include "../include/memory.h"
 #include "../include/task.h"
 
@@ -24,16 +25,26 @@ const char *fs_init(void) {
         description = "Filesystem on disk (FAT16)";
     }
     if (!fs_is_dir("/root")) fs_create("/root", 1);
+    if (!fs_is_dir(DESKTOP_DIRECTORY)) fs_create(DESKTOP_DIRECTORY, 1);
     return description;
 }
 
-static int locked = 0;
+static int      locked = 0;
+static uint32_t changes = 0;
+
+uint32_t fs_changes(void) { return changes; }
 
 int fs_lock(void) {
     while (locked) {
         if (task_is_killed()) return -1;
         task_wait(&locked);
     }
+    locked = 1;
+    return 0;
+}
+
+int fs_try_lock(void) {
+    if (locked) return -1;
     locked = 1;
     return 0;
 }
@@ -75,6 +86,7 @@ int fs_create(const char *path, int is_dir) {
     if (result != ERR_NOT_FOUND) return result;
     path_split(path, parent);
     if (!fs_is_dir(parent)) return ERR_NO_DIRECTORY;
+    changes++;
     return backend->create(path, is_dir);
 }
 
@@ -104,6 +116,7 @@ int fs_load(const char *path, void **data) {
 
 int fs_delete(const char *path) {
     if (strcmp(path, "/") == 0) return ERR_FAILED;
+    changes++;
     return backend->remove(path);
 }
 
@@ -130,7 +143,8 @@ int fs_move(const char *from, const char *to) {
     char parent[PATH_MAX];
 
     if (strcmp(from, "/") == 0) return ERR_FAILED;
-    if (same_path(from, "/bin") || same_path(from, "/root")) return ERR_FAILED;
+    if (same_path(from, "/bin") || same_path(from, "/root") ||
+        same_path(from, DESKTOP_DIRECTORY)) return ERR_FAILED;
     int result = fs_info(from, &info);
     if (result < 0) return result;
     if (strcmp(from, to) == 0) return FS_OK;
@@ -142,6 +156,7 @@ int fs_move(const char *from, const char *to) {
     }
     path_split(to, parent);
     if (!fs_is_dir(parent)) return ERR_NO_DIRECTORY;
+    changes++;
     return backend->move(from, to);
 }
 

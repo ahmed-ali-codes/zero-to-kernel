@@ -64,6 +64,12 @@ const char *fs_init(void);
 int  fs_lock(void);
 void fs_unlock(void);
 
+/* The same without waiting: -1 if another task has it */
+int  fs_try_lock(void);
+
+/* Changes whenever something is created, deleted or moved */
+uint32_t fs_changes(void);
+
 /* Are files kept on a disk (1) or in RAM (0)? */
 int fs_on_disk(void);
 
@@ -90,8 +96,8 @@ int fs_load(const char *path, void **data);
 /* Delete a file or empty directory. Returns 0 or an error. */
 int fs_delete(const char *path);
 
-/* Move or rename a file or directory; never replaces another one. /bin and
- * /root stay where they are. Returns 0 or an error. */
+/* Move or rename a file or directory; never replaces another one. /bin,
+ * /root and /desktop stay where they are. Returns 0 or an error. */
 int fs_move(const char *from, const char *to);
 
 /* Store up to `max` entries of a directory, in no particular order. Returns

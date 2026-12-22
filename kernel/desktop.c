@@ -10,6 +10,7 @@
 #include "../include/desktop.h"
 #include "../include/filesystem.h"
 #include "../include/gfx.h"
+#include "../include/icons.h"
 #include "../include/idt.h"
 #include "../include/keyboard.h"
 #include "../include/keys.h"
@@ -28,6 +29,7 @@
 #define RESTART_TICKS  (TIMER_HZ / 2)
 #define MINIMUM_KB     2048              /* RAM to leave for programs */
 #define SCROLL_LINES   3
+#define DOUBLE_TICKS   (TIMER_HZ * 45 / 100)
 #define WALLPAPER_FILE "/wallpaper.bmp"  /* see user/picture.h */
 
 #define COLOR_TOP      settings.background_top
@@ -383,9 +385,14 @@ static void draw_taskbar(void) {
     draw_text(&screen, clock_area().x + GAP, bar().y + 8, clock_text, COLOR_TEXT);
 }
 
-/* The menu after a right click on the background */
-static menu_t menu;
-enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_NO_PICTURE };
+/* The menu after a right click on the background, an icon or a terminal */
+static menu_t    menu;
+static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL */
+enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
+       MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW };
+
+/* Where the icons are */
+static rect_t icon_area(void) { return rect(0, 8, screen.width, bar().y - 8); }
 
 static void draw_part(rect_t area) {
     screen.clip = area;
@@ -395,6 +402,7 @@ static void draw_part(rect_t area) {
     while (first >= 0 && !rect_covers(window_frame(window_stack[first]), area)) first--;
     if (first < 0) {
         draw_background();
+        icons_draw(&screen, icon_area());
         first = 0;
     }
     for (int i = first; i < window_count; i++) draw_window(window_stack[i]);
@@ -502,9 +510,9 @@ static void collect_tasks(void) {
     }
 }
 
-/* NULL = a new terminal */
+/* NULL or "" = a new terminal */
 static void launch(const char *program) {
-    int result = program ? program_start_builtin(program) : desktop_open_terminal("");
+    int result = program && program[0] ? program_start_builtin(program) : desktop_open_terminal("");
     if (result == ERR_NO_MEMORY) desktop_notice("Not enough memory.");
     else if (result < 0) desktop_notice("Too many programs are running.");
 }
@@ -527,6 +535,10 @@ void desktop_forget(const void *window) {
     if (closing == window) closing = 0;
     if (minimizing == window) minimizing = 0;
     if (resized == window) resized = 0;
+    if (menu.open && menu_window == window) {
+        desktop_redraw(menu_area(&menu));
+        menu.open = 0;
+    }
 }
 
 /* The sides of the window at the pointer that can be dragged there */
@@ -572,16 +584,57 @@ static void send_mouse(window_t *w, int type, int wheel, int modifiers) {
     window_send(w, type, mouse_x - w->x, mouse_y - w->y, wheel, modifiers);
 }
 
+static void show_menu(window_t *w) {
+    menu_window = w;
+    menu_open(&menu, mouse_x, mouse_y, rect(0, 0, screen.width, bar().y));
+    desktop_redraw(menu_area(&menu));
+}
+
+static void select_icon(int index) {
+    if (index == icons_selected()) return;
+    icons_select(index);
+    desktop_redraw(icon_area());
+}
+
+static void open_icon(int show) {
+    char command[ICON_COMMAND_MAX];
+    if (icons_selected() < 0) return;          /* the file is gone meanwhile */
+    icons_command(icons_selected(), show, command);
+    launch(command);
+}
+
+static void press_icon(void) {
+    static uint32_t last_time = 0;
+    static int      last_icon = -1;
+    int icon = icons_at(icon_area(), mouse_x, mouse_y);
+    select_icon(icon);
+    if (icon >= 0 && icon == last_icon && timer_get_ticks() - last_time < DOUBLE_TICKS) {
+        open_icon(0);
+        icon = -1;                             /* a third click starts anew */
+    }
+    last_icon = icon;
+    last_time = timer_get_ticks();
+}
+
+static void open_icon_menu(int icon) {
+    select_icon(icon);
+    menu_clear(&menu);
+    menu_add(&menu, "Open", MENU_OPEN);
+    if (icons_is_file(icon)) menu_add(&menu, "Show in folder", MENU_SHOW);
+    show_menu(0);
+}
+
 static void open_menu(void) {
+    select_icon(-1);
     menu_clear(&menu);
     menu_add(&menu, "New terminal", MENU_TERMINAL);
     menu_add(&menu, "Files", MENU_FILES);
     menu_add(&menu, "Search files", MENU_SEARCH);
     menu_add(&menu, "Trash", MENU_TRASH);
     menu_add(&menu, "Settings", MENU_SETTINGS);
+    menu_add(&menu, "Desktop folder", MENU_DESKTOP);
     if (wallpaper_on) menu_add(&menu, "Remove picture", MENU_NO_PICTURE);
-    menu_open(&menu, mouse_x, mouse_y, rect(0, 0, screen.width, bar().y));
-    desktop_redraw(menu_area(&menu));
+    show_menu(0);
 }
 
 static void choose(int id) {
@@ -591,7 +644,10 @@ static void choose(int id) {
         case MENU_SEARCH:     launch("files -search"); break;
         case MENU_TRASH:      launch("files /trash");  break;
         case MENU_SETTINGS:   launch("settings");      break;
+        case MENU_DESKTOP:    launch("files " DESKTOP_DIRECTORY);    break;
         case MENU_NO_PICTURE: launch("wallpaper off"); break;
+        case MENU_OPEN:       open_icon(0);            break;
+        case MENU_SHOW:       open_icon(1);            break;
     }
 }
 
@@ -651,7 +707,10 @@ static void press(int modifiers) {
         return;
     }
     window_t *w = window_at(mouse_x, mouse_y);
-    if (!w) return;
+    if (!w) {
+        press_icon();
+        return;
+    }
     window_raise(w);
     update_sides();
     if (rect_has(window_close_button(w), mouse_x, mouse_y)) {
@@ -683,14 +742,15 @@ static void press_right(int modifiers) {
     if (button || rect_has(bar(), mouse_x, mouse_y)) return;
     window_t *w = window_at(mouse_x, mouse_y);
     if (!w) {
-        open_menu();
+        int icon = icons_at(icon_area(), mouse_x, mouse_y);
+        if (icon >= 0) open_icon_menu(icon);
+        else open_menu();
         return;
     }
     window_raise(w);
     update_sides();
-    if (rect_has(window_content(w), mouse_x, mouse_y)) {
-        send_mouse(w, EVENT_RIGHT_DOWN, 0, modifiers);
-    }
+    if (!rect_has(window_content(w), mouse_x, mouse_y)) return;
+    send_mouse(w, EVENT_RIGHT_DOWN, 0, modifiers);
 }
 
 static void release(void) {
@@ -837,6 +897,7 @@ void desktop_run(void) {
         collect_tasks();
         look_after_terminals();
         release_wallpaper();
+        if (icons_update()) desktop_redraw(icon_area());
 
         uint32_t now = timer_get_ticks();
         if (now - last_second >= TIMER_HZ || !clock_text[0]) {

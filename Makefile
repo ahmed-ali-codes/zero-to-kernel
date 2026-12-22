@@ -117,6 +117,7 @@ C_SRCS := \
     kernel/gfx.c        \
     kernel/window.c     \
     kernel/desktop.c    \
+    kernel/icons.c      \
     kernel/pmm.c        \
     kernel/memory.c     \
     kernel/gdt.c        \

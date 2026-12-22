@@ -5,7 +5,7 @@
  * there is only one place that has to remember how to undo it.
  *
  * Keys: Ctrl+N new, O open, S save, Z undo, X cut, C copy, V paste, A select
- * all. Shift with the arrow keys selects, and so does dragging the mouse.
+ * all, F find. Shift with the arrow keys selects, and so does dragging the mouse.
  * ============================================================================ */
 
 #include "../include/menu.h"
@@ -24,6 +24,7 @@
 #define INK          0x1C232B
 #define BAR          0x2A333F
 #define SELECTED     0xB5D0F5
+#define FOUND        0xF7E08A
 #define CARET        0x2F6FDE
 #define QUESTION     0x8A3B12
 #define THUMB        0x9AA6B4
@@ -272,12 +273,12 @@ static void paste(void) {
 /* --------------------------------------------------------------------------
  * Files, and the questions about them in the bottom line
  * -------------------------------------------------------------------------- */
-enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, CUT, COPY, PASTE, BUTTONS, QUIT };
+enum { NEW, OPEN, SAVE, SAVE_AS, UNDO, CUT, COPY, PASTE, FIND, BUTTONS, QUIT };
 static const char *const labels[BUTTONS] = {
-    "New", "Open", "Save", "Save as", "Undo", "Cut", "Copy", "Paste",
+    "New", "Open", "Save", "Save as", "Undo", "Cut", "Copy", "Paste", "Find",
 };
 
-static enum { EDITING, NAMING, UNSAVED } mode = EDITING;
+static enum { EDITING, NAMING, UNSAVED, FINDING } mode = EDITING;
 static int  next_action;                     /* what to do after the question */
 static char typed[PATH_MAX];
 
@@ -324,6 +325,86 @@ static int save(void) {
     return 1;
 }
 
+/* --------------------------------------------------------------------------
+ * Finding
+ * -------------------------------------------------------------------------- */
+static char needle[PATH_MAX] = "";           /* kept for the next time */
+static int  find_from;                       /* where the cursor was at first */
+static int  found_count, found_number;       /* "3 of 12"; 0 = nothing */
+
+static char lower(char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; }
+
+/* Upper and lower case are the same */
+static int is_found(int at) {
+    int i = 0;
+    for (; needle[i]; i++) {
+        if (at + i >= length || lower(text[at + i]) != lower(needle[i])) return 0;
+    }
+    return i > 0;
+}
+
+/* Select the first match from `at` on, or the last one before it. At the end of the
+ * text, go on at the other end. */
+static void find(int at, int back) {
+    int before = 0, first = -1, last = -1, next = -1, previous = -1;
+    found_count = 0;
+    for (int i = 0; i < length; i++) {
+        if (!is_found(i)) continue;
+        found_count++;
+        if (first < 0) first = i;
+        if (i < at) previous = i;
+        else if (next < 0) next = i;
+        last = i;
+    }
+    int match = back ? (previous >= 0 ? previous : last) : (next >= 0 ? next : first);
+    if (match < 0) {
+        cursor = anchor = find_from;
+        return;
+    }
+    for (int i = 0; i < match; i++) before += is_found(i);
+    found_number = before + 1;
+    anchor = match;
+    cursor = match + (int)strlen(needle);
+}
+
+static void start_finding(void) {
+    int size = selection_size(), one_line = size > 0 && size < (int)sizeof(needle);
+    for (int i = 0; one_line && i < size; i++) {
+        char c = text[selection_start() + i];
+        if (c < 32 || c > 126) one_line = 0;
+    }
+    if (one_line) {
+        memcpy(needle, text + selection_start(), (size_t)size);
+        needle[size] = '\0';
+    }
+    mode = FINDING;
+    wanted_col = -1;
+    find_from = selection_start();
+    find(find_from, 0);
+}
+
+static void find_key(int key, int modifiers) {
+    int size = (int)strlen(needle);
+    if (modifiers & MOD_CTRL) {
+        if (key == 'f') find(selection_start() + 1, 0);
+        return;
+    }
+    if (key == KEY_ESC) {
+        mode = EDITING;                      /* what was found stays selected */
+    } else if (key == KEY_UP_ARROW || (key == KEY_ENTER && (modifiers & MOD_SHIFT))) {
+        find(selection_start(), 1);
+    } else if (key == KEY_DOWN_ARROW || key == KEY_ENTER) {
+        find(selection_start() + 1, 0);
+    } else if (key == KEY_BACKSPACE && size) {
+        needle[size - 1] = '\0';
+        find(find_from, 0);
+    } else if (key >= 32 && key < 127 && size < (int)sizeof(needle) - 1) {
+        needle[size]     = (char)key;
+        needle[size + 1] = '\0';
+        find(find_from, 0);
+    }
+}
+
 static void do_action(int action) {
     if (modified && (action == NEW || action == OPEN || action == QUIT)) {
         mode = UNSAVED;
@@ -339,6 +420,7 @@ static void do_action(int action) {
         case CUT:     copy(); if (!message[0]) insert_text("", 0);  break;
         case COPY:    copy();                 break;
         case PASTE:   paste();                break;
+        case FIND:    start_finding();        break;
         case QUIT:    exit(0);
     }
 }
@@ -401,8 +483,14 @@ static rect_t button(int index) {
 static void draw_row(const surface_t *s, int row, int y) {
     int from = selection_start(), to = from + selection_size();
     int col = 0, end = row + 1 < row_count ? starts[row + 1] : length;
+    int found_end = 0, size = (int)strlen(needle);         /* a match can start above */
+    for (int i = mode == FINDING ? starts[row] - size : end; i < starts[row]; i++) {
+        if (i >= 0 && is_found(i)) found_end = i + size;
+    }
     for (int i = starts[row]; i < end; i++) {
         int x = MARGIN + col * FONT_WIDTH, width = text[i] == '\n' ? 1 : width_of(text[i], col);
+        if (mode == FINDING && is_found(i)) found_end = i + size;
+        if (i < found_end) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), FOUND);
         if (i >= from && i < to) draw_rect(s, rect(x, y, width * FONT_WIDTH, FONT_HEIGHT), SELECTED);
         char letter[2] = {text[i], '\0'};
         if (text[i] != '\n' && text[i] != '\t' && text[i] != '\r') draw_text(s, x, y, letter, INK);
@@ -417,6 +505,20 @@ static void draw_status(const surface_t *s) {
         strcat(shown, next_action == OPEN ? "Open file: " : "Save as: ");
         strcat(shown, typed);
         strcat(shown, "_");
+    } else if (mode == FINDING) {
+        strcat(shown, "Find: ");
+        strcat(shown, needle);
+        strcat(shown, "_   ");
+        if (found_count) {
+            itoa(found_number, number, 10);
+            strcat(shown, number);
+            strcat(shown, " of ");
+            itoa(found_count, number, 10);
+            strcat(shown, number);
+            strcat(shown, "   Enter: next  Up: previous  Esc: done");
+        } else if (needle[0]) {
+            strcat(shown, "Not found");
+        }
     } else if (mode == UNSAVED) {
         strcat(shown, "Save the changes?  Y: yes   N: no   any other key: go back");
     } else {
@@ -433,7 +535,7 @@ static void draw_status(const surface_t *s) {
             strncat(shown, message, 60);
         }
     }
-    draw_rect(s, line, mode == EDITING ? BAR : QUESTION);
+    draw_rect(s, line, mode == EDITING ? BAR : mode == FINDING ? CARET : QUESTION);
     draw_text(s, 10, line.y + 4, shown, 0xFFFFFF);
 }
 
@@ -488,7 +590,7 @@ static void select_all(void) {
 }
 
 static void control_key(int key) {
-    static const char keys[] = "nos\1zxcv";    /* in the order of the buttons */
+    static const char keys[] = "nos\1zxcvf";    /* in the order of the buttons */
     if (key == 'a') select_all();
     for (int i = 0; i < BUTTONS; i++) {
         if (keys[i] == key) do_action(i);
@@ -557,7 +659,9 @@ static void press(int x, int y) {
         }
         return;
     }
-    if (mode != EDITING || y >= window.surface.height - STATUS) return;
+    if (y >= window.surface.height - STATUS) return;
+    if (mode == FINDING) mode = EDITING;
+    if (mode != EDITING) return;
     int index = index_under(x, y);
     wanted_col = -1;
     move_to(index, 0);
@@ -575,6 +679,7 @@ static void press(int x, int y) {
 #define SELECT_ALL BUTTONS                   /* in the menu, next to the actions */
 
 static void right_press(int x, int y) {
+    if (mode == FINDING) mode = EDITING;
     if (mode != EDITING || y < TOOLBAR || y >= window.surface.height - STATUS) return;
     int index = index_under(x, y), from = selection_start();
     if (index < from || index > from + selection_size()) move_to(index, 0);
@@ -588,6 +693,7 @@ static void right_press(int x, int y) {
     menu_add(&menu, "Paste", PASTE);
     menu_add(&menu, "Undo", UNDO);
     menu_add(&menu, "Select all", SELECT_ALL);
+    menu_add(&menu, "Find", FIND);
     menu_open(&menu, x, y, window.surface.clip);
 }
 
@@ -615,6 +721,7 @@ static void handle(const event_t *e) {
     switch (e->type) {
         case EVENT_KEY:
             if (mode == EDITING) edit_key(e->key, e->modifiers);
+            else if (mode == FINDING) find_key(e->key, e->modifiers);
             else if (e->modifiers & MOD_CTRL) break;
             else if (mode == NAMING) name_key(e->key);
             else unsaved_key(e->key);

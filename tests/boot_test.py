@@ -244,6 +244,24 @@ def test_directories(vm):
     expect(vm.run("deld d"), "not empty")
 
 
+def test_moving(vm):
+    """Copy, rename and move a whole directory. Its files must stay complete."""
+    expect(vm.run("cpy d first"), "Copied: /root/d -> /root/first")
+    vm.run("cpy /bin/hello first/hello")
+    vm.run("cpy first copy")
+    expect(vm.run("rename first Other_Name"), "Renamed")
+    expect(vm.run("rename Other_Name copy"), "already exists")
+    expect(vm.run("mov copy Other_Name"), "Moved")
+    expect(vm.run("mov Other_Name Other_Name/copy"), "cannot be put into itself")
+    expect(vm.run("cpy Other_Name Other_Name/x"), "cannot be put into itself")
+    expect(vm.run("mov /bin Other_Name"), "system directory")
+    expect(vm.run("mov /root/Other_Name /"), "Moved")
+    vm.type("goto /Other_Name/copy/..\ngoto /root\n")
+    vm.wait_for("minios:/root> $")
+    expect(vm.run("run /Other_Name/copy/hello again"), "Hello again from program")
+    expect(vm.run("look first"), "Not found")
+
+
 def test_editor_cursor(vm):
     vm.type("edit e.txt\n")
     vm.wait_for("Save & Quit")
@@ -389,6 +407,15 @@ def test_windows(vm):
     vm.click(815, 364)                              # close the second one
     vm.wait_for_color((750, 500), vm.colors((1000, 500))[0])
     assert "[2]" not in vm.run("tasks")
+
+
+def test_quick_drag(vm):
+    """Press, move and release before the desktop gets to handle it."""
+    vm.wait_for_color((500, 30), BLUE)
+    vm.move(300, 36)
+    vm.monitor.sendall(b"mouse_button 1\n" + b"mouse_move 0 40\n" * 8 + b"mouse_button 0\n")
+    vm.mouse = (300, 36 + 8 * 40)
+    vm.wait_for_color((500, 30), vm.colors((1000, 30))[0])
 
 
 def test_resize(vm):
@@ -687,11 +714,25 @@ def test_files_app(vm):
     vm.click(198, 122)
     vm.type("made here\n")
     time.sleep(0.5)
+    for name in ("ctrl-c", "ctrl-v", "f2"):         # a copy, "made here 2", with a new name
+        vm.key(name)
+        time.sleep(0.3)
+    vm.key("backspace")
+    vm.type("too\n")
+    time.sleep(0.3)
+    vm.key("ctrl-x")                                # moved into the first one
+    vm.key("up")
+    vm.key("ret")
+    time.sleep(0.3)
+    vm.key("ctrl-v")
+    time.sleep(0.3)
     vm.key("alt-f4")
     vm.type("\n")
     vm.wait_for("files finished")
     vm.type("goto /\nlaf\n")
     vm.wait_for("made here +<DIR>")
+    vm.type("goto made here\nlaf\n")
+    vm.wait_for("made here too +<DIR>")
     vm.type("goto /root\n")
     vm.wait_for("minios:/root> $")
 
@@ -753,7 +794,7 @@ def test_after_reboot(vm):
 
 
 # Each list runs in order on one machine
-FILE_TESTS = [test_boot, test_files, test_directories, test_paths,
+FILE_TESTS = [test_boot, test_files, test_directories, test_moving, test_paths,
               test_editor_cursor, test_power_off]
 REBOOT_TESTS = [test_after_reboot, test_power_off]
 RAM_TESTS = [test_all_ram, test_big_file, test_power_off, test_big_file_on_linux]
@@ -762,7 +803,7 @@ PROGRAM_TESTS = [test_programs, test_program_files, test_keyboard_program,
 TASK_TESTS = [test_crashing_programs, test_multitasking, test_shell_restart,
               test_editor_holds_output, test_power_off]
 DESKTOP_TESTS = [test_windows, test_apps, test_files_app, test_crashing_window,
-                 test_power_off]
+                 test_quick_drag, test_power_off]
 RESIZE_TESTS = [test_resize, test_power_off]
 SETTINGS_TESTS = [test_settings, test_power_off]
 SETTINGS_KEPT_TESTS = [test_settings_are_kept, test_power_off]
@@ -774,7 +815,7 @@ COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
 NO_DISK_TESTS = [test_boot_without_disk, test_no_sound_card, test_files, test_calc,
-                 test_long_input, test_directories, test_date, test_power_off]
+                 test_long_input, test_directories, test_moving, test_date, test_power_off]
 
 
 def run_tests(tests, *machine, **options):

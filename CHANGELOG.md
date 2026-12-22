@@ -18,6 +18,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Files: drag items into a folder, a level up, to the trash, to another window or to the desktop.
 - Icons can be moved, renamed and deleted on the desktop. Their places are kept in `/icons.txt`.
 - Start menu with all apps, restart and power off; the Windows key opens it.
+- Warning about unsaved work before restart and power off, also for `bye` and `rst`.
+- Hold Ctrl while dropping files to copy them. If a name is taken, MiniOS asks before it replaces anything.
+- Select several icons on the desktop with a frame or Ctrl+click; move, copy or delete them together.
 - `open` opens a file, program or directory from a terminal.
 - Settings window for volume, time zone and colours. They are kept in `/settings.txt`.
 - Picture viewer for PNG, JPEG and BMP files.

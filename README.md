@@ -36,7 +36,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Bootloader | GRUB 2 (Multiboot spec) |
 | Screen | 1024×768 in 32-bit colour; VGA text mode (80×25) as a second boot entry |
 | Desktop | Windows you can move, resize, minimize and close, Start menu, taskbar with clock, mouse pointer, up to 16 windows |
-| Icons | Apps on the desktop, and every file and folder you put into `/desktop`; move, rename or delete them there |
+| Icons | Apps on the desktop, and every file and folder you put into `/desktop`; move, copy, rename or delete them there, also several at once |
 | Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
@@ -48,7 +48,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 48 system calls, sources in `user/`; they can open windows |
+| Programs | ELF files loaded from `/bin`, 49 system calls, sources in `user/`; they can open windows |
 | Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
@@ -154,10 +154,13 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
-- "Start" or the Windows key opens a menu with all apps, restart and power off.
+- "Start" or the Windows key opens a menu with all apps, restart and power off. If a text or picture is not saved, MiniOS names the program and asks first. `bye` and `rst` stop, too; `bye now` and `rst now` go on anyway.
 - Double-click an icon on the desktop to open it. Files and folders in `/desktop` get an icon, too: up to 64, as far as there is room.
 - Drag icons to any place; it is kept after a restart. "Arrange icons" in the menu of the desktop puts them back in order.
 - Rename or delete a file on the desktop with its right-click menu. Drop it on a folder or the trash to move it there.
+- Select several icons by drawing a frame around them, or with Ctrl+click. Drag them together, or delete them with the right-click menu.
+- Hold Ctrl while you drop files to copy them instead. In VirtualBox, use the left Ctrl key: the right one belongs to VirtualBox.
+- If a name is taken, you can replace the old file, skip it or stop. Replaced files go to the trash.
 - Right-click the desktop, an icon, a terminal, Notepad or an item in Files for a menu.
 - In Files, drag items onto a folder, "Up", "Trash", another Files window or the desktop to move them there. Escape stops dragging.
 - In Files, select several items with Ctrl+click, Shift+click or Shift+arrows, or all with Ctrl+A. Copy, cut, delete and restore then work on all of them.

@@ -128,4 +128,7 @@ Files must still be there after `bye` and another `make run`.
 22. In a terminal and in Notepad, copy and paste with the right-click menus.
 23. Open two Files windows and drag files from one to the other, to the desktop, to a folder there and back.
 24. Move icons, restart, and check that they are still there. Rename and delete a file with its menu. "Arrange icons" must put them in order.
-25. In VirtualBox: `rst` must restart and `bye` must power off.
+25. Type something in Notepad, then choose "Power off" in the Start menu: it must warn, and "Show unsaved work" must show Notepad. `bye` must stop as well.
+26. Hold Ctrl while dropping a file: it must be copied. Do it twice and try each answer to "Replace?".
+27. Draw a frame around several icons, then move, copy and delete them together.
+28. In VirtualBox: `rst` must restart and `bye` must power off.

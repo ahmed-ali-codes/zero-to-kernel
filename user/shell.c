@@ -6,7 +6,7 @@
  *           kernel starts a new one.
  * ============================================================================ */
 
-#include "lib.h"
+#include "open_path.h"
 
 #define INPUT_MAX 256
 
@@ -319,7 +319,7 @@ static const char *const command_list[][2] = {
     {"settings        - volume, colours", "pictures [file] - picture viewer"},
     {"wallpaper [f]   - desktop picture", "paint [file]    - draw pictures"},
     {"bye, rst        - power off, restart", "kill [id]       - stop a program"},
-    {"find [name]     - search for files", ""},
+    {"find [name]     - search for files", "open [name]     - open like in Files"},
 };
 
 static void cmd_cmds(void) {
@@ -855,7 +855,7 @@ static void cmd_deld(const char *arg) {
     printf("Error: directory '%s' not found.\n", path);
     return;
   }
-  if (same_path(path, "/") || same_path(path, "/root")) {
+  if (same_path(path, "/") || same_path(path, "/root") || same_path(path, "/desktop")) {
     printf("Error: '%s' is a system directory.\n", path);
     return;
   }
@@ -994,6 +994,17 @@ static void cmd_find(const char *arg) {
   if (count == 0) print("Nothing found.\n");
   if (count == FIND_MAX) printf("Only the first %d are shown.\n", FIND_MAX);
   free(found);
+}
+
+static void cmd_open(const char *arg) {
+  char path[PATH_MAX];
+  if (!arg || *arg == '\0') {
+    print("Usage: open [name]\n");
+    return;
+  }
+  if (resolve_path(arg, path) < 0) return;
+  int result = open_path(path);
+  if (result < 0) print_error(path, result);
 }
 
 static void cmd_hunt(const char *arg) {
@@ -1219,6 +1230,8 @@ static void cmd_ref(const char *arg) {
     print("  hunt [file] [word] -- Search in file\n  Example: hunt notes.txt meeting\n");
   } else if (strcmp(arg, "find") == 0) {
     print("  find [name] -- Search for files here and in all folders below\n  Example: find .txt\n");
+  } else if (strcmp(arg, "open") == 0) {
+    print("  open [name] -- Open a file, program or folder in its window\n  Example: open notes.txt\n");
   } else if (strcmp(arg, "cnt") == 0) {
     print("  cnt [file] -- Count words/lines\n  Example: cnt notes.txt\n");
   } else if (strcmp(arg, "top") == 0) {
@@ -1347,6 +1360,7 @@ static int run_line(const char *line) {
   else if (strcmp(cmd, "disk") == 0) cmd_disk();
   else if (strcmp(cmd, "hunt") == 0) cmd_hunt(arg);
   else if (strcmp(cmd, "find") == 0) cmd_find(arg);
+  else if (strcmp(cmd, "open") == 0) cmd_open(arg);
   else if (strcmp(cmd, "cnt") == 0) cmd_cnt(arg);
   else if (strcmp(cmd, "top") == 0) cmd_top(arg);
   else if (strcmp(cmd, "btm") == 0) cmd_btm(arg);

@@ -63,12 +63,17 @@ static menu_t       menu;
 
 static int          held_row = -1;            /* the mouse button went down here */
 static int          held_x, held_y;
+static int          held_ctrl = 0;            /* on a marked one: release takes it out */
 static int          drag_x = -1, drag_y = -1; /* files are held over this point */
 static int          our_drag = 0;             /* they are the marked ones */
 static uint32_t     drag_time = 0;            /* when we started that */
 
-static enum { BROWSING, NAMING, RENAMING, SEARCHING, DELETING, EMPTYING } mode = BROWSING;
+static enum { BROWSING, NAMING, RENAMING, SEARCHING, DELETING, EMPTYING, REPLACING } mode = BROWSING;
 static char         new_name[PATH_MAX];
+
+static transfer_t   transfer;                 /* files that come from somewhere else */
+static int          transfer_at;              /* first marked row before it */
+static int          from_clipboard;
 
 /* The clipboard has CUT if the files are to be moved, then the paths with
  * PATH_SEPARATOR between them. It is no line break: pasted in a terminal, that would
@@ -271,6 +276,10 @@ static void draw(void) {
         strcat(text, " for good   any other key: no");
     } else if (mode == EMPTYING) {
         strcpy(text, "Y: delete everything in the trash for good   any other key: no");
+    } else if (mode == REPLACING) {
+        strcpy(text, path_split(transfer.path, origin));
+        if (strlen(text) > 16) strcpy(text + 14, "..");
+        strcat(text, " is taken. Y: replace  N: skip  A: replace all  Esc: stop");
     } else if (message[0]) {
         strcpy(text, message);
     } else if (is_trash(directory) && selected >= 0 && count_marked() == 1 &&
@@ -577,63 +586,55 @@ static void copy_marked(int cut) {
     strcat(message, cut ? ": go to a folder and paste to move" : ": can be pasted now");
 }
 
-/* One file of the clipboard. Its new name gets selected. Returns 1 if it is here
- * now, 0 if there was nothing to do, or an error. */
-static int paste_one(const char *from, int cut, char *name) {
-    char to[PATH_MAX], parent[PATH_MAX];
-    const char *old_name = path_split(from, parent);
-    strcpy(name, old_name);
-    if (cut && same_path(parent, directory)) return 0;
-    int result = cut ? path_resolve(directory, old_name, to) < 0 ? ERR_PATH_TOO_LONG : 0
-                     : free_name(directory, old_name, to);
-    if (result == 0) result = cut ? move_file(from, to) : copy_file(from, to);
-    if (result < 0) return result;
-    strcpy(name, path_split(to, parent));
-    return 1;
+/* Move or copy until the end, or until the user has to decide */
+static void go_on(void) {
+    mode = BROWSING;
+    strcpy(message, transfer.how == MOVE ? "Moving..." : "Copying...");
+    draw();
+    message[0] = '\0';
+    if (transfer_run(&transfer)) {
+        mode = REPLACING;
+        return;
+    }
+    if (transfer.done && same_path(transfer.directory, directory) && !looking_for[0]) {
+        select_only(-1);
+        load(NULL);
+        for (int i = 0; i < count; i++) marked[i] = (char)transfer_has(&transfer, entries[i].name);
+        selected = anchor = first_marked();
+        keep_in_view();
+    } else {
+        after_removal(transfer_at);
+    }
+    strcpy(message, transfer.message);
+    if (from_clipboard && transfer.result == 0) {
+        if (!transfer.found) strcpy(message, "Copy or cut a file or folder first");
+        else if (!transfer.done) strcpy(message, "Nothing to do");
+        /* The old paths are no use any more */
+        else if (transfer.how == MOVE) copy_text("", 0);
+    }
+    transfer_end(&transfer);
+}
+
+static void start_transfer(char *paths, const char *to, transfer_how_t how) {
+    int result = transfer_start(&transfer, paths, to, how);
+    transfer_at = first_marked();
+    if (result < 0) say("Not possible", result);
+    else go_on();
 }
 
 static void paste(void) {
-    char *text, path[PATH_MAX], name[PATH_MAX];
-    int length = paste_text(&text), found = 0, pasted = 0, result = 0;
+    char *text;
+    int length = paste_text(&text);
     if (length < 0) {
         say("Paste", length);
         return;
     }
     int cut = strncmp(text, CUT, strlen(CUT)) == 0;
-    char (*names)[PATH_MAX] = NULL;
-    int most = 1;
-    for (int i = 0; i < length; i++) most += text[i] == PATH_SEPARATOR;
-    if (length) names = malloc((size_t)most * PATH_MAX);
-
-    strcpy(message, cut ? "Moving..." : "Copying...");
-    draw();
-    message[0] = '\0';
-    for (char *rest = text + (cut ? strlen(CUT) : 0); names && result >= 0 && next_path(&rest, path); ) {
-        file_info_t info;
-        if (file_info(path, &info) < 0) continue;
-        found++;
-        result = paste_one(path, cut, name);
-        if (result > 0) strcpy(names[pasted++], name);
+    if (cut) {
+        for (char *p = text; (*p = p[strlen(CUT)]) != '\0'; p++) { }
     }
-    free(text);
-
-    if (pasted) {
-        select_only(-1);
-        load(NULL);
-        for (int i = 0; i < count; i++) {
-            for (int k = 0; k < pasted && !marked[i]; k++) {
-                marked[i] = strcmp(entries[i].name, names[k]) == 0;
-            }
-        }
-        selected = anchor = first_marked();
-        keep_in_view();
-    }
-    free(names);
-    if (result < 0) say(name, result);
-    else if (!found) strcpy(message, "Copy or cut a file or folder first");
-    else if (!pasted) strcpy(message, "It is here already");
-    /* The old paths are no use any more */
-    if (cut && pasted && result >= 0) copy_text("", 0);
+    from_clipboard = 1;
+    start_transfer(text, directory, cut ? MOVE : COPY_NUMBERED);
 }
 
 static void ask_name(int new_mode, const char *start) {
@@ -726,6 +727,11 @@ static void press_key(int key, int shift) {
         type_name(key);
         return;
     }
+    if (mode == REPLACING) {
+        transfer_answer(&transfer, key);
+        go_on();
+        return;
+    }
     if (mode == DELETING || mode == EMPTYING) {
         int emptying = mode == EMPTYING;
         mode = BROWSING;
@@ -776,9 +782,13 @@ static void click(int x, int y, int modifiers) {
         return;
     }
     int row = row_at(y);
+    held_ctrl = 0;
     if (row >= 0 && (modifiers & MOD_CTRL)) {
-        marked[row] = !marked[row];
-        selected = anchor = row;
+        held_ctrl   = marked[row] ? 1 : 2;       /* or it is new: release does nothing */
+        marked[row] = 1;
+        selected = anchor = held_row = row;
+        held_x = x;
+        held_y = y;
         row = -1;
     } else if (row >= 0 && (modifiers & MOD_SHIFT)) {
         move_to(row, 1);
@@ -820,26 +830,11 @@ static void drag_marked(int x, int y) {
     drag_time = uptime_ms();
 }
 
-/* Mark the files that were dropped into the open directory */
-static void mark_dropped(void) {
-    char *text, path[PATH_MAX], other[PATH_MAX];
-    if (dropped_paths(&text) < 0) return;
-    select_only(-1);
-    load(NULL);
-    for (char *rest = text; next_path(&rest, path); ) {
-        const char *name = path_split(path, other);
-        for (int i = 0; i < count; i++) marked[i] |= strcmp(entries[i].name, name) == 0;
-    }
-    free(text);
-    selected = anchor = first_marked();
-    keep_in_view();
-}
-
-static void drop(int x, int y) {
-    char target[PATH_MAX];
+static void drop(int x, int y, int copy) {
+    char target[PATH_MAX], *paths;
     drag_x = x;
     drag_y = y;
-    int row = drop_row(), action = drop_button(), at = first_marked(), into_this = 0;
+    int row = drop_row(), action = drop_button();
     drag_x = drag_y = -1;
     our_drag = 0;
     if (row >= 0) {
@@ -850,15 +845,16 @@ static void drop(int x, int y) {
         strcpy(target, TRASH);
     } else if (y >= LIST_TOP && !looking_for[0]) {
         strcpy(target, directory);
-        into_this = 1;
     } else {
         return;
     }
-    strcpy(message, "Moving...");
-    draw();
-    int moved = move_dropped(target, message);
-    if (into_this && moved > 0) mark_dropped();
-    else after_removal(at);
+    int result = dropped_paths(&paths);
+    if (result < 0) {
+        say("Drop", result);
+        return;
+    }
+    from_clipboard = 0;
+    start_transfer(paths, target, copy ? COPY_ASK : MOVE);
 }
 
 static void right_click(int x, int y) {
@@ -936,7 +932,8 @@ int main(int argc, char **argv) {
             continue;
         }
         if (event.type == EVENT_MOUSE_UP) {
-            if (held_row >= 0) select_only(held_row);
+            if (held_row >= 0 && !held_ctrl) select_only(held_row);
+            if (held_row >= 0 && held_ctrl == 1) marked[held_row] = 0;
             held_row  = -1;
             our_drag  = 0;
             drag_time = uptime_ms();
@@ -947,10 +944,13 @@ int main(int argc, char **argv) {
             drag_y = event.y;
             continue;
         }
+        /* The keyboard has to answer first */
+        if (mode == REPLACING && (event.type == EVENT_DROP || event.type == EVENT_MOUSE_DOWN ||
+                                  event.type == EVENT_RIGHT_DOWN)) continue;
         if (event.type == EVENT_DROP) {
             mode = BROWSING;
             menu.open = 0;
-            drop(event.x, event.y);
+            drop(event.x, event.y, event.modifiers & MOD_CTRL);
             continue;
         }
         if (event.type == EVENT_MOUSE_MOVE && !menu.open) {

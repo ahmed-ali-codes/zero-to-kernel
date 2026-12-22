@@ -208,7 +208,8 @@ typedef enum {
     EVENT_RESIZE,                   /* x, y: wanted width and height */
     EVENT_RIGHT_DOWN,               /* the right mouse button, like EVENT_MOUSE_DOWN */
     EVENT_DRAG,                     /* files are dragged over us, at x, y; -1, -1: no more */
-    EVENT_DROP,                     /* and dropped here, see SYS_DROPPED */
+    EVENT_DROP,                     /* and dropped here, see SYS_DROPPED; with
+                                       MOD_CTRL, they are to be copied */
 } event_type_t;
 
 typedef struct {

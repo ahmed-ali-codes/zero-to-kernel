@@ -13,56 +13,149 @@ int next_path(char **list, char *path) {
     return 0;
 }
 
-/* Returns 1, 0 if there is nothing to do, or an error */
-static int move_one(const char *from, const char *directory) {
-    char parent[PATH_MAX], to[PATH_MAX];
-    const char *name = path_split(from, parent);
-    if (same_path(from, directory) || same_path(parent, directory)) return 0;
-    int result = is_trash(directory) ? is_in_trash(from) ? 0 : trash_put(from)
-               : path_resolve(directory, name, to) < 0   ? ERR_PATH_TOO_LONG
-                                                         : move_file(from, to);
-    return result < 0 ? result : 1;
+int transfer_start(transfer_t *t, char *paths, const char *directory, transfer_how_t how) {
+    int most = 1;
+    memset(t, 0, sizeof(*t));
+    strcpy(t->directory, directory);
+    for (const char *p = paths; *p; p++) most += *p == PATH_SEPARATOR;
+    t->paths = t->rest = paths;
+    t->how   = is_trash(directory) ? MOVE : how;
+    t->names = malloc((size_t)most * PATH_MAX);
+    if (t->names) return 0;
+    transfer_end(t);
+    return ERR_NO_MEMORY;
 }
 
-int move_dropped(const char *directory, char *message) {
-    char *paths, *rest, path[PATH_MAX], parent[PATH_MAX], last[PATH_MAX] = "";
-    int   moved = 0, result = 0, from_trash = 0;
-    message[0] = '\0';
-    int length = dropped_paths(&paths);
-    if (length < 0) {
-        strcpy(message, error_text(length));
-        return length;
+void transfer_end(transfer_t *t) {
+    free(t->paths);
+    free(t->names);
+    t->paths = t->rest = t->names = NULL;
+}
+
+/* Put the current file at `to`, where nothing is */
+static int put(const transfer_t *t, const char *to) {
+    return t->how == MOVE ? move_file(t->path, to) : copy_file(t->path, to);
+}
+
+/* The same if something is there. A copy is made first, under another name, so
+ * that nothing is lost if there is no room for it. */
+static int put_instead(const transfer_t *t, const char *name, const char *to) {
+    char copy[PATH_MAX];
+    int  result;
+    if (t->how == MOVE) {
+        result = trash_put(to);
+        return result < 0 ? result : move_file(t->path, to);
     }
-    for (rest = paths; result >= 0 && next_path(&rest, path); ) {
-        if (is_system_directory(path)) {
-            result = ERR_FAILED;
-            strcpy(message, path);
-            strcat(message, ": MiniOS needs this folder");
+    result = free_name(t->directory, name, copy);
+    if (result == 0) result = copy_file(t->path, copy);
+    if (result < 0) return result;
+    result = trash_put(to);
+    if (result < 0) delete_all(copy);
+    return result < 0 ? result : move_file(copy, to);
+}
+
+#define ASK 2
+
+/* Returns 1, 0 if there is nothing to do, ASK, or an error */
+static int transfer_one(transfer_t *t, char *new_name) {
+    char parent[PATH_MAX], to[PATH_MAX];
+    file_info_t info;
+    const char *name = path_split(t->path, parent), *directory = t->directory;
+    int here = same_path(parent, directory), result = 0;
+
+    strcpy(new_name, name);
+    if (file_info(t->path, &info) < 0) return 0;   /* moved together with its directory */
+    t->found++;
+    if (same_path(t->path, directory)) return 0;
+    if (t->how == MOVE && here) return 0;
+    if (is_trash(directory)) {
+        if (is_in_trash(t->path)) return 0;
+        result = trash_put(t->path);
+        return result < 0 ? result : 1;
+    }
+    if (is_inside(directory, t->path)) return ERR_INTO_ITSELF;
+
+    if (t->how == COPY_NUMBERED || (t->how == COPY_ASK && here)) {
+        result = free_name(directory, name, to);
+        if (result == 0) result = put(t, to);
+    } else if (path_resolve(directory, name, to) < 0) {
+        result = ERR_PATH_TOO_LONG;
+    } else if (file_info(to, &info) < 0) {
+        result = put(t, to);
+    } else if (is_system_directory(to) || is_inside(t->path, to)) {
+        result = ERR_EXISTS;                       /* this one cannot be replaced */
+    } else if (!t->replace && !t->replace_all) {
+        return ASK;
+    } else {
+        result = put_instead(t, name, to);
+        if (result == 0) t->replaced++;
+    }
+    if (result < 0) return result;
+    strcpy(new_name, path_split(to, parent));
+    return 1;
+}
+
+static void describe(transfer_t *t, const char *last) {
+    char *message = t->message;
+    if (t->done == 0) return;
+    if (t->done > 1) {
+        itoa(t->done, message, 10);
+        strcat(message, " items");
+    } else {
+        strcpy(message, last);
+    }
+    if (is_trash(t->directory)) {
+        strcat(message, ": moved to the trash");
+        return;
+    }
+    strcat(message, t->how == MOVE ? ": moved to " : ": copied to ");
+    strcat(message, t->directory);
+    if (t->replaced) strcat(message, t->replaced == 1 ? ", old one in the trash" : ", old ones in the trash");
+}
+
+int transfer_run(transfer_t *t) {
+    char name[PATH_MAX] = "", last[PATH_MAX] = "";
+    if (t->names_size) strcpy(last, t->names + t->names_size - PATH_MAX);
+    while (t->again || next_path(&t->rest, t->path)) {
+        t->again = 0;
+        if (t->how == MOVE && is_system_directory(t->path)) {
+            t->result = ERR_FAILED;
+            strcpy(t->message, t->path);
+            strcat(t->message, ": MiniOS needs this folder");
             break;
         }
-        result = move_one(path, directory);
-        /* In results of a search, it can have moved together with its directory */
-        if (result == ERR_NOT_FOUND) result = 0;
+        int result = transfer_one(t, name);
+        if (result == ASK) return 1;
+        t->replace = 0;
         if (result < 0) {
-            strcpy(message, path_split(path, parent));
-            strcat(message, ": ");
-            strcat(message, error_text(result));
+            t->result = result;
+            strcpy(t->message, name);
+            strcat(t->message, ": ");
+            strcat(t->message, error_text(result));
+            break;
         }
-        if (result <= 0) continue;
-        moved++;
-        from_trash |= is_in_trash(path);
-        strcpy(last, path_split(path, parent));
+        if (result == 0) continue;
+        t->done++;
+        t->from_trash |= t->how == MOVE && is_in_trash(t->path);
+        strcpy(last, name);
+        strcpy(t->names + t->names_size, name);
+        t->names_size += PATH_MAX;
     }
-    free(paths);
-    if (from_trash) trash_tidy();
-    if (result < 0) return result;
-    if (moved == 0) return 0;
-    if (moved > 1) {
-        itoa(moved, last, 10);
-        strcat(last, " items");
+    if (t->from_trash) trash_tidy();
+    if (t->result == 0) describe(t, last);
+    return 0;
+}
+
+void transfer_answer(transfer_t *t, int key) {
+    if (key == 'y' || key == 'Y') t->replace = 1;
+    else if (key == 'a' || key == 'A') t->replace_all = 1;
+    else if (key != 'n' && key != 'N') t->rest = NULL;
+    t->again = t->replace || t->replace_all;
+}
+
+int transfer_has(const transfer_t *t, const char *name) {
+    for (int i = 0; i < t->names_size; i += PATH_MAX) {
+        if (strcmp(t->names + i, name) == 0) return 1;
     }
-    strcpy(message, last);
-    strcat(message, is_trash(directory) ? ": moved to the trash" : ": moved to ");
-    if (!is_trash(directory)) strcat(message, directory);
-    return moved;
+    return 0;
 }

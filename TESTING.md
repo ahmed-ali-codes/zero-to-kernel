@@ -136,4 +136,7 @@ Files must still be there after `bye` and another `make run`.
 30. Copy a file of 100 MB or more: the progress must show, and "Cancel" must leave no half-copied file.
 31. In Files, click each heading twice: the order and the small arrow must change.
 32. In a terminal, press Tab after `se`, after `see /b` and on an empty line.
-33. In VirtualBox: `rst` must restart and `bye` must power off.
+33. In Notepad, find a word that is there several times, and one that is not.
+34. In Files, select a folder and press Ctrl+I: size and number of files must be right.
+35. Type a long line in a terminal, make the window narrower and wider, then go on typing.
+36. In VirtualBox: `rst` must restart and `bye` must power off.

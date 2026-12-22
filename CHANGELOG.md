@@ -25,6 +25,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Redo with Ctrl+Y or `redo`.
 - Files shows when each file was changed and sorts by name, date or size.
 - The Tab key completes commands and names in the terminal.
+- Notepad finds text with Ctrl+F.
+- Files shows the properties of files and folders, with the size of everything in them.
+- Long lines in a terminal wrap again when its window gets wider or narrower.
 - Progress and a Cancel button while copying large files.
 - Warning before a terminal with unsaved work is closed.
 - `open` opens a file, program or directory from a terminal.

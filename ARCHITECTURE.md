@@ -166,6 +166,7 @@ Moving and renaming only write a new directory entry and then delete the old one
 - **System calls** ([syscall.c](kernel/syscall.c), list in [syscall.h](include/syscall.h)): number in `EAX`, arguments in `EBX`, `ECX`, `EDX`, `ESI`, then `int 0x80`. Every address is checked against the program's own pages.
 - **The shell** ([user/shell.c](user/shell.c)) is a program like any other. If it crashes or is killed, the kernel starts a new one in the same terminal.
 - **Tab key** ([user/complete.c](user/complete.c)): names can have spaces, so it first tries everything after the command as one name, then without the first word of that, and so on. Upper and lower case only matter if a name fits exactly.
+- **Width of a terminal** ([terminal.c](kernel/terminal.c)): each row remembers whether its text goes on in the next one. When the width changes, these rows are put together and divided again, in the history as well. The cursor stays at the same letter. Full-screen programs draw themselves again instead.
 
 ---
 

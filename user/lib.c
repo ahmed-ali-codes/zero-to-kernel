@@ -315,12 +315,12 @@ void notice(const char *text) {
     CALL(SYS_NOTICE, shown, 0, 0, 0);
 }
 
-static int get_shared_text(int number, char **text) {
+static int get_shared_text(int number, char **text, int which) {
     /* Somebody else can put another text there between the two calls */
     for (int size = 1024; ; ) {
         *text = malloc((size_t)size + 1);
         if (!*text) return ERR_NO_MEMORY;
-        int length = CALL(number, *text, size, 0, 0);
+        int length = CALL(number, *text, size, which, 0);
         if (length >= 0 && length <= size) {
             (*text)[length] = '\0';
             return length;
@@ -331,11 +331,11 @@ static int get_shared_text(int number, char **text) {
     }
 }
 
-int paste_text(char **text)     { return get_shared_text(SYS_PASTE, text); }
-int dropped_paths(char **paths) { return get_shared_text(SYS_DROPPED, paths); }
-int last_change(char **text)    { return get_shared_text(SYS_UNDO, text); }
-int remember_change(const char *text, size_t length) {
-    return CALL(SYS_REMEMBER, text, length, 0, 0);
+int paste_text(char **text)     { return get_shared_text(SYS_PASTE, text, 0); }
+int dropped_paths(char **paths) { return get_shared_text(SYS_DROPPED, paths, 0); }
+int last_change(char **text, int redo) { return get_shared_text(SYS_UNDO, text, redo); }
+int remember_change(const char *text, size_t length, int kind) {
+    return CALL(SYS_REMEMBER, text, length, kind, 0);
 }
 
 /* --------------------------------------------------------------------------

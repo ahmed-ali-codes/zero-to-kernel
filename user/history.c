@@ -38,21 +38,24 @@ static void add_step(char kind, const char *path, const char *other) {
 void history_moved(const char *from, const char *to) { add_step('M', from, to); }
 void history_made(const char *path)                  { add_step('C', path, ""); }
 
-void history_finish(const char *label) {
+static void finish(const char *label, int kind) {
     size_t length = strlen(label) + 1;
     char  *text = recording && used ? malloc(length + used) : NULL;
     if (text) {
         memcpy(text, label, length - 1);
         text[length - 1] = '\n';
         memcpy(text + length, steps, used);
-        remember_change(text, length + used);
+        remember_change(text, length + used, kind);
         free(text);
     }
     recording = 0;
     used = 0;
 }
 
-/* Returns 1, 0 if it is not there any more, or an error */
+void history_finish(const char *label) { finish(label, CHANGE_NEW); }
+
+/* Returns 1, 0 if it is not there any more, or an error. What this does is recorded
+ * as well: that is the way back. */
 static int undo_step(char *step) {
     file_info_t info;
     char *other = strchr(step, '\t');
@@ -69,18 +72,20 @@ static int undo_step(char *step) {
     } else {
         result = make_parents(step + 1);
         if (result == 0) result = move_file(other, step + 1);
+        if (result == 0) history_moved(other, step + 1);
     }
     return result < 0 ? result : 1;
 }
 
-int history_undo(char *message) {
+static int go_back(char *message, int redo) {
     char *text, name[PATH_MAX] = "", parent[PATH_MAX];
-    int length = last_change(&text), done = 0, error = 0;
+    int length = last_change(&text, redo), done = 0, error = 0;
     if (length < 0) {
-        strcpy(message, length == ERR_NOT_FOUND ? "Nothing to undo" : "Undo is not possible");
+        strcpy(message, length != ERR_NOT_FOUND ? "Not possible"
+                                                : redo ? "Nothing to redo" : "Nothing to undo");
         return length;
     }
-    recording = 0;
+    history_start();
     /* From the end, because later steps can depend on earlier ones */
     while (length > 0 && text[length - 1] == '\n') {
         text[--length] = '\0';
@@ -96,21 +101,32 @@ int history_undo(char *message) {
         *(step + 1) = '\0';
     }
     trash_tidy();
+    char *end = strchr(text, '\n');              /* only the label is left */
+    if (end) *end = '\0';
+    finish(text, redo ? CHANGE_REDONE : CHANGE_UNDONE);
     if (error) {
-        strcpy(message, "Not undone: ");
+        strcpy(message, redo ? "Not redone: " : "Not undone: ");
         strcat(message, name);
         strcat(message, ": ");
         strcat(message, error_text(error));
     } else if (!done) {
-        strcpy(message, "Cannot undo: the files are gone");
+        strcpy(message, "Not possible: the files are gone");
         error = ERR_NOT_FOUND;
     } else {
-        strcpy(message, "Undone: ");
-        strncpy(message + 8, text, HISTORY_MESSAGE - 9);
-        message[HISTORY_MESSAGE - 1] = '\0';
-        char *end = strchr(message, '\n');
-        if (end) *end = '\0';
+        strcpy(message, redo ? "Redone: " : "Undone: ");
+        strncat(message, text, HISTORY_MESSAGE - 9);
     }
     free(text);
     return error;
+}
+
+int history_undo(char *message) { return go_back(message, 0); }
+int history_redo(char *message) { return go_back(message, 1); }
+
+int history_program(int argc, char **argv, int redo) {
+    char message[HISTORY_MESSAGE];
+    int  result = go_back(message, redo);
+    if (argc > 1 && strcmp(argv[1], "-desktop") == 0) notice(message);
+    else printf("%s\n", message);
+    return result < 0;
 }

@@ -3,10 +3,4 @@
 
 #include "history.h"
 
-int main(int argc, char **argv) {
-    char message[HISTORY_MESSAGE];
-    int  result = history_undo(message);
-    if (argc > 1 && strcmp(argv[1], "-desktop") == 0) notice(message);
-    else printf("%s\n", message);
-    return result < 0;
-}
+int main(int argc, char **argv) { return history_program(argc, argv, 0); }

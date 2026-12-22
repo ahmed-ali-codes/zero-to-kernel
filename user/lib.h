@@ -58,8 +58,8 @@ int      paste_text(char **text);                /* adds a '\0'; free() it. Retu
 
 /* Files that are dragged with the mouse, see SYS_DRAG */
 int      start_drag(const char *paths, size_t length, const char *label);
-int      remember_change(const char *text, size_t length);   /* for history.h */
-int      last_change(char **text);
+int      remember_change(const char *text, size_t length, int kind);   /* for history.h */
+int      last_change(char **text, int redo);
 int      dropped_paths(char **paths);            /* like paste_text() */
 
 /* Files */

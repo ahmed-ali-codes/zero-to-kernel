@@ -15,7 +15,8 @@
  * Ctrl+F searches for names. The entries of the list are then called by their
  * whole path; path_resolve() makes that no different from a plain name.
  *
- * Ctrl+Z takes back the last change, also one of another window, see history.h.
+ * Ctrl+Z takes back the last change, also one of another window, and Ctrl+Y does it
+ * again, see history.h.
  *
  * Delete moves to the trash, see trash.h. Shift+Delete and Delete in the trash
  * delete for good. */
@@ -88,22 +89,23 @@ static int          close_later = 0;          /* closed while files were copied 
 #define CUT       "cut:"
 
 enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, GO_TO_TRASH,
-       RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, UNDO, ACTIONS };
+       RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, UNDO, REDO, ACTIONS };
 static const char *const labels[ACTIONS] = {"Up", "New folder", "Delete", "Open",
                                             "Copy", "Cut", "Paste", "Rename", "Trash",
                                             "Restore", "Empty trash", "Back",
-                                            "Show in folder", "Search", "Select all", "Undo"};
+                                            "Show in folder", "Search", "Select all", "Undo",
+                                            "Redo"};
 
 /* What can be done in the current directory: first the buttons from left to right,
  * then what is only in menus or has a key. -1 ends each part. */
 static const signed char normal_actions[] = {UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING,
                                              PASTE, RENAME, GO_TO_TRASH, -1,
-                                             SEARCH, SELECT_ALL, UNDO, -1};
+                                             SEARCH, SELECT_ALL, UNDO, REDO, -1};
 static const signed char trash_actions[]  = {UP, RESTORE, DELETE, OPEN, COPY, EMPTY, -1,
-                                             SELECT_ALL, UNDO, -1};
-static const signed char inside_actions[] = {UP, DELETE, OPEN, COPY, -1, SELECT_ALL, UNDO, -1};
+                                             SELECT_ALL, UNDO, REDO, -1};
+static const signed char inside_actions[] = {UP, DELETE, OPEN, COPY, -1, SELECT_ALL, UNDO, REDO, -1};
 static const signed char result_actions[] = {BACK, DELETE, OPEN, COPY, CUTTING, RENAME,
-                                             SHOW, -1, SEARCH, SELECT_ALL, UNDO, -1};
+                                             SHOW, -1, SEARCH, SELECT_ALL, UNDO, REDO, -1};
 
 static const signed char *actions(void) {
     if (looking_for[0]) return result_actions;
@@ -700,9 +702,10 @@ static void paste(void) {
     start_transfer(text, directory, cut ? MOVE : COPY_NUMBERED);
 }
 
-static void undo(void) {
+static void go_back(int redo) {
     char result[HISTORY_MESSAGE], parent[PATH_MAX];
-    history_undo(result);
+    if (redo) history_redo(result);
+    else history_undo(result);
     /* This directory could be the new one that is gone now */
     while (!is_directory(directory)) {
         path_split(directory, parent);
@@ -735,7 +738,8 @@ static void act(int action) {
         case CUTTING:    if (some) copy_marked(1);                break;
         case RESTORE:    if (some) restore_marked();              break;
         case EMPTY:      if (count) mode = EMPTYING;              break;
-        case UNDO:       undo();                                  break;
+        case UNDO:       go_back(0);                              break;
+        case REDO:       go_back(1);                              break;
         case SELECT_ALL: mark_range(0, count - 1);                break;
         case RENAME:
             if (selected < 0) break;
@@ -843,6 +847,7 @@ static void press_ctrl(int key) {
     if (key == 'a') act(SELECT_ALL);
     if (key == 'f') act(SEARCH);
     if (key == 'z') act(UNDO);
+    if (key == 'y') act(REDO);
 }
 
 static void click(int x, int y, int modifiers) {
@@ -939,7 +944,7 @@ static void drop(int x, int y, int copy) {
 static void right_click(int x, int y) {
     static const signed char on_entry[] = {OPEN, SHOW, RESTORE, COPY, CUTTING, RENAME, DELETE, -1};
     static const signed char on_nothing[] = {PASTE, NEW_FOLDER, SELECT_ALL, SEARCH, GO_TO_TRASH,
-                                             EMPTY, BACK, UNDO, -1};
+                                             EMPTY, BACK, UNDO, REDO, -1};
     mode = BROWSING;
     if (y < LIST_TOP) return;
     int row = row_at(y);

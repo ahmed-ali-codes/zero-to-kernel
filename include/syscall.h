@@ -149,12 +149,17 @@
                                                             large it will get: fails
                                                             at once without room   */
 
-#define SYS_REMEMBER      50   /* (text, length)            a change that can be
+#define SYS_REMEMBER      50   /* (text, length, kind)      a change that can be
                                                             undone, see undo.h    */
-#define SYS_UNDO          51   /* (buffer, size)            the last one; it is
+#define SYS_UNDO          51   /* (buffer, size, redo)      the last one; it is
                                                             forgotten if the buffer
                                                             was large enough.
                                                             Returns the length    */
+
+/* Kinds of changes */
+#define CHANGE_NEW     0        /* nothing can be redone after it */
+#define CHANGE_UNDONE  1        /* the way back from an undo: this is for redo */
+#define CHANGE_REDONE  2
 
 #define POWER_OFF      0
 #define POWER_RESTART  1

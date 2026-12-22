@@ -245,7 +245,7 @@ static void remember_rename(void) {
     strcat(text, "\t");
     strcat(text, rename_to);
     strcat(text, "\n");
-    undo_push(text, strlen(text));
+    undo_push(text, strlen(text), CHANGE_NEW);
 }
 
 static void rename_file(void) {

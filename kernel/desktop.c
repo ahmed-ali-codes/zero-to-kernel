@@ -409,7 +409,7 @@ static const struct {
 static menu_t    menu;
 static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL */
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
-       MENU_ARRANGE, MENU_UNDO, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
+       MENU_ARRANGE, MENU_UNDO, MENU_REDO, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
        MENU_COPY, MENU_PASTE, MENU_CLOSE, MENU_RESTART, MENU_POWER_OFF, MENU_RESTART_NOW,
        MENU_POWER_OFF_NOW, MENU_UNSAVED, MENU_CLOSE_NOW, MENU_CANCEL, MENU_START };
 
@@ -938,7 +938,8 @@ static void open_menu(void) {
     menu_add(&menu, "Trash", MENU_TRASH);
     menu_add(&menu, "Settings", MENU_SETTINGS);
     menu_add(&menu, "Desktop folder", MENU_DESKTOP);
-    if (undo_count()) menu_add(&menu, "Undo", MENU_UNDO);
+    if (undo_count(0)) menu_add(&menu, "Undo", MENU_UNDO);
+    if (undo_count(1)) menu_add(&menu, "Redo", MENU_REDO);
     menu_add(&menu, "Arrange icons", MENU_ARRANGE);
     if (wallpaper_on) menu_add(&menu, "Remove picture", MENU_NO_PICTURE);
     show_menu(0);
@@ -991,6 +992,7 @@ static void choose(int id) {
         case MENU_SETTINGS:   launch("settings");      break;
         case MENU_DESKTOP:    launch("files " DESKTOP_DIRECTORY);    break;
         case MENU_UNDO:       launch("undo -desktop"); break;
+        case MENU_REDO:       launch("redo -desktop"); break;
         case MENU_ARRANGE:    icons_arrange();         break;
         case MENU_RENAME:
             icons_rename();
@@ -1053,8 +1055,8 @@ static void handle_key(char key, int modifiers) {
         return;
     }
     if (!window_front() && !(modifiers & MOD_ALT)) {
-        if ((modifiers & MOD_CTRL) && key == 'z') {
-            launch("undo -desktop");
+        if ((modifiers & MOD_CTRL) && (key == 'z' || key == 'y')) {
+            launch(key == 'z' ? "undo -desktop" : "redo -desktop");
             return;
         }
         window_come_back();                    /* all other keys are for a window */

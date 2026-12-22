@@ -86,8 +86,9 @@ void task_set_terminal(terminal_t *terminal);
 /* Would ending the running task lose work of the user? */
 void task_set_unsaved(int yes);
 
-/* A task with unsaved work, or 0; its name and terminal */
-int         task_with_unsaved(void);
+/* A task with unsaved work, or 0; its name and terminal. With `terminal`, only
+ * look at the tasks that end when it is closed. */
+int         task_with_unsaved(const terminal_t *terminal);
 const char *task_name(int id);
 terminal_t *task_terminal_of(int id);
 

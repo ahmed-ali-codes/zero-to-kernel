@@ -302,9 +302,10 @@ void task_give_to_kernel(int id)      { tasks[id].parent = 0; }
 
 void task_set_unsaved(int yes) { tasks[current].unsaved = yes; }
 
-int task_with_unsaved(void) {
+int task_with_unsaved(const terminal_t *terminal) {
     for (int id = 1; id < TASK_MAX; id++) {
         const task_t *t = &tasks[id];
+        if (terminal && t->terminal != terminal) continue;
         if (t->unsaved && !t->killed && t->state != UNUSED && t->state != ENDED) return id;
     }
     return 0;

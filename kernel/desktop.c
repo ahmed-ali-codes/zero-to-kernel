@@ -410,7 +410,7 @@ static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL 
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
        MENU_ARRANGE, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
        MENU_COPY, MENU_PASTE, MENU_CLOSE, MENU_RESTART, MENU_POWER_OFF, MENU_RESTART_NOW,
-       MENU_POWER_OFF_NOW, MENU_UNSAVED, MENU_CANCEL, MENU_START };
+       MENU_POWER_OFF_NOW, MENU_UNSAVED, MENU_CLOSE_NOW, MENU_CANCEL, MENU_START };
 
 /* Where the icons are */
 static rect_t icon_area(void) { return rect(0, 8, screen.width, bar().y - 8); }
@@ -566,9 +566,14 @@ static void collect_tasks(void) {
         for (window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
             if (!w->used || w->closed || !w->terminal || w->terminal->shell != id) continue;
             w->terminal->shell = 0;
-            if (result.end == TASK_FINISHED) {
+            int unsaved = task_with_unsaved(w->terminal);
+            if (result.end == TASK_FINISHED && !unsaved) {
                 close_terminal(w);
             } else {
+                if (result.end == TASK_FINISHED) {
+                    print_in(w->terminal, task_name(unsaved));
+                    print_in(w->terminal, " has unsaved work, so this terminal stays open.");
+                }
                 print_in(w->terminal, "\nStarting a new shell.\n");
                 w->restart_at = (timer_get_ticks() + RESTART_TICKS) | 1;
             }
@@ -659,8 +664,49 @@ static int within(int value, int size) {
     return value < size ? value : size - 1;
 }
 
+/* The task that the user is asked about */
+static int unsaved_task = 0;
+
+/* Its own window, or else its terminal */
+static window_t *unsaved_window(void) {
+    window_t *found = 0;
+    for (window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
+        if (!w->used || w->closed) continue;
+        if (w->owner == unsaved_task) found = w;
+        else if (!found && w->terminal && w->terminal == task_terminal_of(unsaved_task)) found = w;
+    }
+    return found;
+}
+
+/* If a program has unsaved work, name it. `terminal` as in task_with_unsaved(). */
+static int warn_about_unsaved(const terminal_t *terminal) {
+    char text[TASK_NAME_MAX + 24];
+    unsaved_task = task_with_unsaved(terminal);
+    if (!unsaved_task) return 0;
+    strcpy(text, task_name(unsaved_task));
+    strcat(text, " has unsaved work.");
+    desktop_notice(text);
+    return 1;
+}
+
+/* All programs in the terminal end with it */
+static void ask_to_close_terminal(window_t *w) {
+    if (!warn_about_unsaved(w->terminal)) {
+        close_terminal(w);
+        return;
+    }
+    rect_t from = window_close_button(w);
+    menu_clear(&menu);
+    if (unsaved_window() != w) menu_add(&menu, "Show unsaved work", MENU_UNSAVED);
+    menu_add(&menu, "Close, do not save", MENU_CLOSE_NOW);
+    menu_add(&menu, "Cancel", MENU_CANCEL);
+    menu_window = w;
+    menu_open(&menu, from.x, from.y + from.height, rect(0, 0, screen.width, bar().y));
+    desktop_redraw(menu_area(&menu));
+}
+
 static void ask_to_close(window_t *w) {
-    if (w->terminal) close_terminal(w);
+    if (w->terminal) ask_to_close_terminal(w);
     else if (w->close_wanted) task_kill(w->owner);     /* it does not listen */
     else window_send(w, EVENT_CLOSE, 0, 0, 0, 0);
 }
@@ -910,28 +956,10 @@ static void open_start_menu(void) {
     show_above_start();
 }
 
-/* Show the window with unsaved work: the program's own one, or else its terminal */
-static void show_unsaved(void) {
-    int id = task_with_unsaved();
-    window_t *found = 0;
-    for (int i = 0; id && i < WINDOW_MAX; i++) {
-        window_t *w = &window_slots[i];
-        if (!w->used || w->closed) continue;
-        if (w->owner == id) found = w;
-        else if (!found && w->terminal && w->terminal == task_terminal_of(id)) found = w;
-    }
-    if (found) window_raise(found);
-}
-
 /* One click is not enough, and work that is not saved must not get lost */
 static void ask_first(int restart) {
-    int unsaved = task_with_unsaved();
     menu_clear(&menu);
-    if (unsaved) {
-        char text[TASK_NAME_MAX + 24];
-        strcpy(text, task_name(unsaved));
-        strcat(text, " has unsaved work.");
-        desktop_notice(text);
+    if (warn_about_unsaved(0)) {
         menu_add(&menu, "Show unsaved work", MENU_UNSAVED);
         menu_add(&menu, restart ? "Restart, do not save" : "Power off, do not save",
                  restart ? MENU_RESTART_NOW : MENU_POWER_OFF_NOW);
@@ -968,7 +996,9 @@ static void choose(int id) {
         case MENU_DELETE:     delete_icons();          break;
         case MENU_RESTART:    ask_first(1);            break;
         case MENU_POWER_OFF:  ask_first(0);            break;
-        case MENU_UNSAVED:    show_unsaved();          break;
+        case MENU_UNSAVED:
+            if (unsaved_window()) window_raise(unsaved_window());
+            break;
         case MENU_RESTART_NOW: case MENU_POWER_OFF_NOW:
             if (fs_lock() < 0) break;                  /* not halfway a write */
             if (id == MENU_RESTART_NOW) power_restart();
@@ -979,6 +1009,7 @@ static void choose(int id) {
         case MENU_COPY:       terminal_copy(menu_window->terminal);  break;
         case MENU_PASTE:      terminal_paste(menu_window->terminal); break;
         case MENU_CLOSE:      ask_to_close(menu_window);             break;
+        case MENU_CLOSE_NOW:  close_terminal(menu_window);           break;
     }
 }
 

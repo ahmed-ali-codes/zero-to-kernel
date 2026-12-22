@@ -155,6 +155,8 @@ Limits: 63 characters for a whole path; the top directory `/` of a new disk hold
 
 Saving writes the new contents to free space first and then switches the file over to them, so losing power leaves either the old or the new version. It can leave unused space marked as taken; `fsck.fat -a disk/minios.img` on Linux gets it back.
 
+Moving and renaming only write a new directory entry and then delete the old one; the contents stay where they are. If power is lost in between, both names exist. Delete neither in MiniOS: they share the same contents. Copy one to a safe place and run `fsck.fat`.
+
 ---
 
 ## 7. Multitasking and Programs
@@ -170,7 +172,7 @@ Saving writes the new contents to free space first and then switches the file ov
 
 - **Terminals** ([terminal.c](kernel/terminal.c)): each starts with 80 × 24 characters and has 200 lines of scrollback and its own waiting keys. Resizing the window changes the number of characters. Keys go to its shell or to the program in its foreground. Ctrl+C ends that program, unless text is selected.
 - **Windows** ([window.c](kernel/window.c)): up to 16, at most 4 per program. A window shows a terminal or a picture. A program draws in its own memory and passes the result to the kernel, so it can never draw outside its window.
-- **Desktop** ([desktop.c](kernel/desktop.c)): interrupts only queue key presses and mouse movements. Task 0 handles the queue, sends events to the front window and draws what changed, at most 50 times per second.
+- **Desktop** ([desktop.c](kernel/desktop.c)): interrupts only queue key presses and mouse movements. Movements in a row become one, but never across a click. Task 0 handles the queue, sends events to the front window and draws what changed, at most 50 times per second.
 - **Resizing**: only windows whose program allows it. The program gets an event with the new size, then draws a new picture.
 - **Clipboard** ([clipboard.c](kernel/clipboard.c)): one text of up to 1 MB, kept in the kernel for all programs.
 - **Closing**: a program gets an event and decides itself. If it has not read that event when the close button is clicked again, it is stopped. Closing a terminal stops all programs in it.

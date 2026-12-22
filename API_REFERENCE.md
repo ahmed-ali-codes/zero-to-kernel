@@ -239,6 +239,7 @@ From [user/lib.h](user/lib.h):
 | `load_file(path, &text)` | Whole file in new memory; `free()` it |
 | `write_file(path, data, size)` | Create or replace a file |
 | `create_file(path)`, `make_directory(path)`, `delete_file(path)` | Create and delete |
+| `copy_file(from, to)`, `move_file(from, to)` | Files or whole directories. They never replace anything |
 | `read_directory(path, &entries)` | Entries sorted by name; `free()` them |
 | `malloc(bytes)`, `free(memory)` | Memory; `NULL` if none is left |
 | `more_memory(bytes)` | New zeroed memory that stays until the program ends |

@@ -107,7 +107,7 @@ Files must still be there after `bye` and another `make run`.
 1. Drag the terminal by its title bar, also partly off the screen and back. Nothing may be left behind.
 2. Open all apps from the taskbar. Alt+Tab switches between them, Alt+F4 closes the front one.
 3. The clock shows the same time as `date`.
-4. In Files, make a folder, open it, go back up, and delete it. Double-click a text file: it opens in Notepad.
+4. In Files, make a folder, open it, go back up, and delete it. Copy a folder into another one, rename it and move it back out. Double-click a text file: it opens in Notepad.
 5. Run `crash window`. Its window must disappear and the desktop must keep working.
 6. Close a terminal in which `spin &` runs, then check with `tasks` in a new terminal that `spin` is gone.
 7. Boot "MiniOS v1.0 (text mode)" from the GRUB menu. The shell must work, and `clock` must report that there are no graphics.

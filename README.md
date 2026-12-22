@@ -39,13 +39,14 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
+| Files | Copy, move, rename and delete with the mouse or keyboard, also whole folders |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
 | Sound | AC'97 sound card, several programs at a time; plays WAV files |
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 44 system calls, sources in `user/`; they can open windows |
+| Programs | ELF files loaded from `/bin`, 45 system calls, sources in `user/`; they can open windows |
 | Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
@@ -139,7 +140,7 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 ### Using the desktop
 
 - Open an app with its button at the bottom left.
-- Drag a window by its title bar, or by its border to resize it. Snake has a fixed size.
+- Drag a window by its title bar, or by its border to resize it. Snake and Settings have a fixed size.
 - Minimize a window with the button next to the red one. Its taskbar button brings it back.
 - Close a window with the red button or Alt+F4.
 - Switch windows with a click or Alt+Tab.
@@ -149,6 +150,7 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
+- In Files, Ctrl+C or Ctrl+X takes the selected file or folder and Ctrl+V puts it into the open one, also in another Files window. F2 renames and Delete deletes. There are buttons for all of them.
 - In Settings, choose the volume, your time zone and the colours. Summer time is not switched automatically.
 
 ### Pictures
@@ -271,9 +273,9 @@ write [file]  — prompt for text and write it to the file
 see [file]    — display file contents
 laf           — list all files
 del [file]    — permanently deletes a file
-cpy [src][dst]— copy a file
-mov [src][dst]— move a file into a directory
-rename [s][n] — rename a file
+cpy [src][dst]— copy a file or directory
+mov [src][dst]— move a file or directory into a directory
+rename [s][n] — rename a file or directory
 look [file]   — check whether a file exists
 mkd [dir]     — create a new directory
 deld [dir]    — delete an empty directory

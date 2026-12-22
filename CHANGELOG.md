@@ -14,6 +14,7 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Any picture can be the desktop background.
 - Paint: draw, undo, redo and save pictures.
 - Tested in VirtualBox.
+- Files: copy, cut, paste and rename, also whole folders. `cpy`, `mov` and `rename` work with folders, too.
 - Copy and paste: select text in a terminal with the mouse, Ctrl+C and Ctrl+V.
 - Notepad: text editor in a window, with undo and mouse selection.
 - Sound on AC'97 cards: `play` for WAV files, `volume`, and sounds in Snake.
@@ -45,6 +46,8 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - MiniEdit keeps your text and asks what to do if a file cannot be saved.
 
 ### Fixed
+- Quick mouse drags were lost while the desktop was busy.
+- `mov` and `rename` no longer copy the file: they are immediate and need no free space.
 - `rst` restarts VirtualBox machines; before, they stopped with an error.
 - Serial output is complete in VirtualBox.
 - Numpad Enter and Numpad `/` work.

@@ -149,6 +149,13 @@
                                                             large it will get: fails
                                                             at once without room   */
 
+#define SYS_REMEMBER      50   /* (text, length)            a change that can be
+                                                            undone, see undo.h    */
+#define SYS_UNDO          51   /* (buffer, size)            the last one; it is
+                                                            forgotten if the buffer
+                                                            was large enough.
+                                                            Returns the length    */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 

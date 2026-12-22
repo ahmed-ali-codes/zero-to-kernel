@@ -58,6 +58,8 @@ int      paste_text(char **text);                /* adds a '\0'; free() it. Retu
 
 /* Files that are dragged with the mouse, see SYS_DRAG */
 int      start_drag(const char *paths, size_t length, const char *label);
+int      remember_change(const char *text, size_t length);   /* for history.h */
+int      last_change(char **text);
 int      dropped_paths(char **paths);            /* like paste_text() */
 
 /* Files */
@@ -72,6 +74,7 @@ int      file_info(const char *path, file_info_t *info);
 int      is_directory(const char *path);
 int      create_file(const char *path);
 int      make_directory(const char *path);
+int      make_parents(const char *path);             /* the directories it is in */
 int      delete_file(const char *path);              /* or empty directory */
 int      is_system_directory(const char *path);   /* /bin, /root, /desktop, /trash: they have to stay */
 int      copy_file(const char *from, const char *to);   /* or a whole directory. Both

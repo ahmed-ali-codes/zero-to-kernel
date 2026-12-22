@@ -23,6 +23,7 @@
 #include "../include/task.h"
 #include "../include/terminal.h"
 #include "../include/timer.h"
+#include "../include/undo.h"
 #include "../include/window.h"
 
 #define WRITE_CHUNK    256          /* let other tasks run in between */
@@ -271,6 +272,16 @@ static int sys_dropped(uint32_t buffer, uint32_t size) {
     return drag_read((char *)buffer, size);
 }
 
+static int sys_remember(uint32_t text, uint32_t length) {
+    if (!readable(text, length)) return ERR_FAILED;
+    return undo_push((const char *)text, length);
+}
+
+static int sys_undo(uint32_t buffer, uint32_t size) {
+    if (!writable(buffer, size)) return ERR_FAILED;
+    return undo_pop((char *)buffer, size);
+}
+
 static int sys_notice(uint32_t text) {
     char copy[DRAG_LABEL_MAX];
     if (get_text(text, copy, sizeof(copy)) < 0) return ERR_FAILED;
@@ -336,6 +347,8 @@ static int system_call(const registers_t *r) {
         case SYS_PASTE:        return sys_paste(r->ebx, r->ecx);
         case SYS_DRAG:         return sys_drag(r->ebx, r->ecx, r->edx);
         case SYS_DROPPED:      return sys_dropped(r->ebx, r->ecx);
+        case SYS_REMEMBER:     return sys_remember(r->ebx, r->ecx);
+        case SYS_UNDO:         return sys_undo(r->ebx, r->ecx);
         case SYS_NOTICE:       return sys_notice(r->ebx);
         case SYS_SOUND:        return sys_sound(r->ebx, r->ecx);
         case SYS_VOLUME:       return sound_volume((int)r->ebx);

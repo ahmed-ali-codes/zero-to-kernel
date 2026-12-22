@@ -4,6 +4,7 @@
  * path. A name has no '/', so the path starts at the first one. */
 
 #include "trash.h"
+#include "history.h"
 
 #define PLACES  TRASH "/" TRASH_PLACES
 
@@ -78,7 +79,9 @@ int trash_put(const char *path) {
     if (result == 0) result = free_name(TRASH, path_split(path, parent), to);
     /* First the note, so that nothing is ever in the trash without one */
     if (result == 0) result = save_places(to + strlen(TRASH) + 1, path);
-    return result == 0 ? move_file(path, to) : result;
+    if (result == 0) result = move_file(path, to);
+    if (result == 0) history_moved(path, to);
+    return result;
 }
 
 int trash_origin(const char *name, char *path) {
@@ -93,18 +96,6 @@ int trash_origin(const char *name, char *path) {
     return found ? 0 : ERR_NOT_FOUND;
 }
 
-static int make_parents(const char *path) {
-    char part[PATH_MAX];
-    for (int i = 1; path[i]; i++) {
-        if (path[i] != '/') continue;
-        memcpy(part, path, (size_t)i);
-        part[i] = '\0';
-        int result = is_directory(part) ? 0 : make_directory(part);
-        if (result < 0) return result;
-    }
-    return 0;
-}
-
 int trash_restore(const char *name, char *path) {
     char from[PATH_MAX], origin[PATH_MAX], parent[PATH_MAX];
     if (path_resolve(TRASH, name, from) < 0) return ERR_PATH_TOO_LONG;
@@ -115,7 +106,9 @@ int trash_restore(const char *name, char *path) {
     if (result < 0) return result;
     const char *old_name = path_split(origin, parent);
     result = free_name(parent, old_name, path);
-    return result == 0 ? move_file(from, path) : result;
+    if (result == 0) result = move_file(from, path);
+    if (result == 0) history_moved(from, path);
+    return result;
 }
 
 int trash_empty(void) {

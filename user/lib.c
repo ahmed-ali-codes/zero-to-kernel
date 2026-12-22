@@ -333,6 +333,10 @@ static int get_shared_text(int number, char **text) {
 
 int paste_text(char **text)     { return get_shared_text(SYS_PASTE, text); }
 int dropped_paths(char **paths) { return get_shared_text(SYS_DROPPED, paths); }
+int last_change(char **text)    { return get_shared_text(SYS_UNDO, text); }
+int remember_change(const char *text, size_t length) {
+    return CALL(SYS_REMEMBER, text, length, 0, 0);
+}
 
 /* --------------------------------------------------------------------------
  * Files
@@ -507,6 +511,18 @@ int delete_all(const char *path) {
         if (result < 0) return result;
     }
     return delete_file(path);
+}
+
+int make_parents(const char *path) {
+    char part[PATH_MAX];
+    for (int i = 1; path[i]; i++) {
+        if (path[i] != '/') continue;
+        memcpy(part, path, (size_t)i);
+        part[i] = '\0';
+        int result = is_directory(part) ? 0 : make_directory(part);
+        if (result < 0) return result;
+    }
+    return 0;
 }
 
 static int copy_directory(const char *from, const char *to) {

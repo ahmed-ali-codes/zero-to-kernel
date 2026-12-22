@@ -116,6 +116,7 @@ int main(int argc, char **argv) {
         close_progress();
         if (window_open(&window, "Replace?", WIDTH, HEIGHT) < 0) {
             notice("This name is taken.");
+            transfer_end(&transfer);
             return 1;
         }
         transfer_answer(&transfer, ask(&window));

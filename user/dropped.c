@@ -1,6 +1,7 @@
 /* user/dropped.c — see dropped.h */
 
 #include "dropped.h"
+#include "history.h"
 #include "trash.h"
 
 int next_path(char **list, char *path) {
@@ -21,12 +22,38 @@ int transfer_start(transfer_t *t, char *paths, const char *directory, transfer_h
     t->paths = t->rest = paths;
     t->how   = is_trash(directory) ? MOVE : how;
     t->names = malloc((size_t)most * PATH_MAX);
-    if (t->names) return 0;
+    if (t->names) {
+        history_start();
+        return 0;
+    }
     transfer_end(t);
     return ERR_NO_MEMORY;
 }
 
+/* "a.txt: moved to /root" */
+static void describe(const transfer_t *t, char *text) {
+    if (t->done > 1) {
+        itoa(t->done, text, 10);
+        strcat(text, " items");
+    } else {
+        strcpy(text, t->done ? t->names : "Files");
+    }
+    if (is_trash(t->directory)) {
+        strcat(text, ": moved to the trash");
+        return;
+    }
+    strcat(text, t->how == MOVE ? ": moved to " : ": copied to ");
+    strcat(text, t->directory);
+}
+
+static void finish_history(const transfer_t *t) {
+    char label[sizeof(t->message)];
+    describe(t, label);
+    history_finish(label);
+}
+
 void transfer_end(transfer_t *t) {
+    if (t->names) finish_history(t);               /* if it was not at the end yet */
     free(t->paths);
     free(t->names);
     t->paths = t->rest = t->names = NULL;
@@ -34,7 +61,10 @@ void transfer_end(transfer_t *t) {
 
 /* Put the current file at `to`, where nothing is */
 static int put(const transfer_t *t, const char *to) {
-    return t->how == MOVE ? move_file(t->path, to) : copy_file(t->path, to);
+    int result = t->how == MOVE ? move_file(t->path, to) : copy_file(t->path, to);
+    if (result == 0 && t->how == MOVE) history_moved(t->path, to);
+    else if (result == 0) history_made(to);
+    return result;
 }
 
 /* The same if something is there. A copy is made first, under another name, so
@@ -44,14 +74,19 @@ static int put_instead(const transfer_t *t, const char *name, const char *to) {
     int  result;
     if (t->how == MOVE) {
         result = trash_put(to);
-        return result < 0 ? result : move_file(t->path, to);
+        return result < 0 ? result : put(t, to);
     }
     result = free_name(t->directory, name, copy);
     if (result == 0) result = copy_file(t->path, copy);
     if (result < 0) return result;
     result = trash_put(to);
-    if (result < 0) delete_all(copy);
-    return result < 0 ? result : move_file(copy, to);
+    if (result < 0) {
+        delete_all(copy);
+        return result;
+    }
+    result = move_file(copy, to);
+    if (result == 0) history_made(to);
+    return result;
 }
 
 #define ASK 2
@@ -95,28 +130,6 @@ static int transfer_one(transfer_t *t, char *new_name) {
     return 1;
 }
 
-static void describe(transfer_t *t, const char *last) {
-    char *message = t->message;
-    if (t->result == ERR_STOPPED) {
-        strcpy(message, "Stopped. ");
-        message += strlen(message);
-    }
-    if (t->done == 0) return;
-    if (t->done > 1) {
-        itoa(t->done, message, 10);
-        strcat(message, " items");
-    } else {
-        strcpy(message, last);
-    }
-    if (is_trash(t->directory)) {
-        strcat(message, ": moved to the trash");
-        return;
-    }
-    strcat(message, t->how == MOVE ? ": moved to " : ": copied to ");
-    strcat(message, t->directory);
-    if (t->replaced) strcat(message, t->replaced == 1 ? ", old one in the trash" : ", old ones in the trash");
-}
-
 int transfer_percent(const transfer_t *t) {
     if (t->copied_kb >= t->total_kb) return 100;
     return t->total_kb < 1000000 ? (int)(t->copied_kb * 100 / t->total_kb)
@@ -140,8 +153,7 @@ static void count_total(transfer_t *t) {
 }
 
 static int run(transfer_t *t) {
-    char name[PATH_MAX] = "", last[PATH_MAX] = "";
-    if (t->names_size) strcpy(last, t->names + t->names_size - PATH_MAX);
+    char name[PATH_MAX] = "";
     while (t->again || next_path(&t->rest, t->path)) {
         t->again = 0;
         if (t->how == MOVE && is_system_directory(t->path)) {
@@ -155,10 +167,7 @@ static int run(transfer_t *t) {
         t->replace = 0;
         if (result < 0) {
             t->result = result;
-            if (result == ERR_STOPPED) {
-                describe(t, last);
-                break;
-            }
+            if (result == ERR_STOPPED) break;
             strcpy(t->message, name);
             strcat(t->message, ": ");
             strcat(t->message, error_text(result));
@@ -167,12 +176,16 @@ static int run(transfer_t *t) {
         if (result == 0) continue;
         t->done++;
         t->from_trash |= t->how == MOVE && is_in_trash(t->path);
-        strcpy(last, name);
         strcpy(t->names + t->names_size, name);
         t->names_size += PATH_MAX;
     }
     if (t->from_trash) trash_tidy();
-    if (t->result == 0) describe(t, last);
+    finish_history(t);
+    if (t->result == ERR_STOPPED) strcpy(t->message, "Stopped. ");
+    if (t->done && (t->result == 0 || t->result == ERR_STOPPED)) {
+        describe(t, t->message + strlen(t->message));
+        if (t->replaced) strcat(t->message, t->replaced == 1 ? ", old one in the trash" : ", old ones in the trash");
+    }
     return 0;
 }
 

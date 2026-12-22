@@ -15,11 +15,14 @@
  * Ctrl+F searches for names. The entries of the list are then called by their
  * whole path; path_resolve() makes that no different from a plain name.
  *
+ * Ctrl+Z takes back the last change, also one of another window, see history.h.
+ *
  * Delete moves to the trash, see trash.h. Shift+Delete and Delete in the trash
  * delete for good. */
 
 #include "../include/menu.h"
 #include "dropped.h"
+#include "history.h"
 #include "open_path.h"
 #include "trash.h"
 #include "window.h"
@@ -57,7 +60,7 @@ static char        *marked = NULL;            /* for each entry: 0 or 1 */
 static int          selected = -1;            /* the one the keyboard is at */
 static int          anchor = 0;               /* where marking with Shift started */
 static int          first = 0;                /* row at the top of the list */
-static char         message[2 * PATH_MAX + 80] = "";
+static char         message[HISTORY_MESSAGE] = "";
 static int          trash_error = 0;          /* why it has to be deleted for good */
 static char         looking_for[PATH_MAX] = "";   /* the list shows results if not empty */
 static menu_t       menu;
@@ -85,22 +88,22 @@ static int          close_later = 0;          /* closed while files were copied 
 #define CUT       "cut:"
 
 enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, GO_TO_TRASH,
-       RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, ACTIONS };
+       RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, UNDO, ACTIONS };
 static const char *const labels[ACTIONS] = {"Up", "New folder", "Delete", "Open",
                                             "Copy", "Cut", "Paste", "Rename", "Trash",
                                             "Restore", "Empty trash", "Back",
-                                            "Show in folder", "Search", "Select all"};
+                                            "Show in folder", "Search", "Select all", "Undo"};
 
 /* What can be done in the current directory: first the buttons from left to right,
  * then what is only in menus or has a key. -1 ends each part. */
 static const signed char normal_actions[] = {UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING,
                                              PASTE, RENAME, GO_TO_TRASH, -1,
-                                             SEARCH, SELECT_ALL, -1};
+                                             SEARCH, SELECT_ALL, UNDO, -1};
 static const signed char trash_actions[]  = {UP, RESTORE, DELETE, OPEN, COPY, EMPTY, -1,
-                                             SELECT_ALL, -1};
-static const signed char inside_actions[] = {UP, DELETE, OPEN, COPY, -1, SELECT_ALL, -1};
+                                             SELECT_ALL, UNDO, -1};
+static const signed char inside_actions[] = {UP, DELETE, OPEN, COPY, -1, SELECT_ALL, UNDO, -1};
 static const signed char result_actions[] = {BACK, DELETE, OPEN, COPY, CUTTING, RENAME,
-                                             SHOW, -1, SEARCH, SELECT_ALL, -1};
+                                             SHOW, -1, SEARCH, SELECT_ALL, UNDO, -1};
 
 static const signed char *actions(void) {
     if (looking_for[0]) return result_actions;
@@ -264,7 +267,7 @@ static void draw(void) {
     if (count == 0) draw_text(s, 32, LIST_TOP + 8, looking_for[0] ? "Nothing found" : "(empty)", FAINT);
 
     rect_t status = rect(0, HEIGHT - STATUS, WIDTH, STATUS);
-    char text[2 * PATH_MAX + 80], origin[PATH_MAX];
+    char text[HISTORY_MESSAGE], origin[PATH_MAX];
     if (mode == NAMING || mode == RENAMING || mode == SEARCHING) {
         strcpy(text, mode == NAMING ? "New folder: " : mode == RENAMING ? "New name: "
                                                                         : "Search for: ");
@@ -469,6 +472,7 @@ static void delete_marked(int for_good) {
         draw();
         message[0] = '\0';
     }
+    history_start();
     for (int i = 0; i < count; i++) {
         if (!marked[i]) continue;
         int result = entry_path(i, path);
@@ -487,6 +491,8 @@ static void delete_marked(int for_good) {
         if (result == 0 || result == ERR_NOT_FOUND) marked[i] = 0;
         else trash_error = result;
     }
+    strcat(text, ": moved to the trash");
+    history_finish(text);
     if (count_marked()) mode = DELETING;         /* the others */
     if (moved) after_removal(at);
     if (refused[0]) {
@@ -494,7 +500,6 @@ static void delete_marked(int for_good) {
         strcat(message, ": MiniOS needs this folder");
     } else if (moved) {
         strcpy(message, text);
-        strcat(message, ": moved to the trash");
     }
 }
 
@@ -513,7 +518,11 @@ static void empty_trash(void) {
 
 static void restore_marked(void) {
     char path[PATH_MAX], problem[PATH_MAX] = "";
+    char label[PATH_MAX + 40] = "";
     int at = first_marked(), restored = 0, error = 0;
+    add_marked(label);
+    strcat(label, ": restored");
+    history_start();
     for (int i = 0; i < count; i++) {
         if (!marked[i]) continue;
         int result = trash_restore(entries[i].name, path);
@@ -525,6 +534,7 @@ static void restore_marked(void) {
             strcpy(problem, entries[i].name);
         }
     }
+    history_finish(label);
     trash_tidy();
     after_removal(at);
     if (error) {
@@ -549,6 +559,12 @@ static void make_folder(void) {
         say(new_name, result);
         return;
     }
+    char label[PATH_MAX + 40];
+    strcpy(label, new_name);
+    strcat(label, ": new folder");
+    history_start();
+    history_made(path);
+    history_finish(label);
     load(new_name);
     keep_in_view();
 }
@@ -566,6 +582,13 @@ static void rename_selected(void) {
         say(new_name, result);
         return;
     }
+    char label[2 * PATH_MAX + 40];
+    strcpy(label, entry_name(selected));
+    strcat(label, ": renamed to ");
+    strcat(label, new_name);
+    history_start();
+    history_moved(old_path, new_path);
+    history_finish(label);
     load(looking_for[0] ? new_path : new_name);
     keep_in_view();
 }
@@ -677,6 +700,20 @@ static void paste(void) {
     start_transfer(text, directory, cut ? MOVE : COPY_NUMBERED);
 }
 
+static void undo(void) {
+    char result[HISTORY_MESSAGE], parent[PATH_MAX];
+    history_undo(result);
+    /* This directory could be the new one that is gone now */
+    while (!is_directory(directory)) {
+        path_split(directory, parent);
+        strcpy(directory, parent);
+    }
+    load(NULL);
+    if (count_marked() == 0) select_only(count ? 0 : -1);
+    keep_in_view();
+    strcpy(message, result);
+}
+
 static void ask_name(int new_mode, const char *start) {
     mode = new_mode;
     strcpy(new_name, start);
@@ -698,6 +735,7 @@ static void act(int action) {
         case CUTTING:    if (some) copy_marked(1);                break;
         case RESTORE:    if (some) restore_marked();              break;
         case EMPTY:      if (count) mode = EMPTYING;              break;
+        case UNDO:       undo();                                  break;
         case SELECT_ALL: mark_range(0, count - 1);                break;
         case RENAME:
             if (selected < 0) break;
@@ -804,6 +842,7 @@ static void press_ctrl(int key) {
     if (key == 'v') act(PASTE);
     if (key == 'a') act(SELECT_ALL);
     if (key == 'f') act(SEARCH);
+    if (key == 'z') act(UNDO);
 }
 
 static void click(int x, int y, int modifiers) {
@@ -900,7 +939,7 @@ static void drop(int x, int y, int copy) {
 static void right_click(int x, int y) {
     static const signed char on_entry[] = {OPEN, SHOW, RESTORE, COPY, CUTTING, RENAME, DELETE, -1};
     static const signed char on_nothing[] = {PASTE, NEW_FOLDER, SELECT_ALL, SEARCH, GO_TO_TRASH,
-                                             EMPTY, BACK, -1};
+                                             EMPTY, BACK, UNDO, -1};
     mode = BROWSING;
     if (y < LIST_TOP) return;
     int row = row_at(y);
@@ -965,7 +1004,10 @@ int main(int argc, char **argv) {
             if (mode == BROWSING && !menu.open && held_row < 0 && !looking_for[0]) load(NULL);
             continue;
         }
-        if (event.type == EVENT_CLOSE) return 0;
+        if (event.type == EVENT_CLOSE) {
+            if (mode == REPLACING) transfer_end(&transfer);
+            return 0;
+        }
         if (event.type == EVENT_RESIZE) {
             window_resized(&window, &event);
             menu.open = 0;

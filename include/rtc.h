@@ -14,4 +14,7 @@
 /* Read the clock. Returns 0 on success, -1 if no stable reading was possible. */
 int rtc_read(rtc_time_t *out);
 
+/* Now, in the form of PACK_TIME; 0 if the clock cannot be read */
+uint32_t rtc_packed(void);
+
 #endif /* RTC_H */

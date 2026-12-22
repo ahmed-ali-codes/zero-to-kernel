@@ -107,9 +107,9 @@ int fs_delete(const char *path);
  * /root and /desktop stay where they are. Returns 0 or an error. */
 int fs_move(const char *from, const char *to);
 
-/* Store up to `max` entries of a directory, in no particular order. Returns
- * how many there are, which may be more, or an error. */
-int fs_list(const char *dir, file_info_t *entries, int max);
+/* Store up to `max` entries of a directory, in no particular order: the first `size`
+ * bytes of the file_info_t of each. Returns how many there are, which may be more, or an error. */
+int fs_list(const char *dir, void *entries, uint32_t size, int max);
 
 /* What the files are stored on, and how much room there is */
 const char *fs_storage(uint32_t *total_kb, uint32_t *free_kb);

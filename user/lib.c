@@ -34,7 +34,7 @@ void     move_cursor(int row, int col)      { CALL(SYS_CURSOR, row, col, 0, 0); 
 void     hold_output(int on)                { CALL(SYS_HOLD, on, 0, 0, 0); }
 
 int      file_size(const char *path)        { return CALL(SYS_FILE_SIZE, path, 0, 0, 0); }
-int      file_info(const char *path, file_info_t *i) { return CALL(SYS_FILE_INFO, path, i, 0, 0); }
+int      file_info(const char *path, file_info_t *i) { return CALL(SYS_FILE_INFO, path, i, sizeof(*i), 0); }
 int      create_file(const char *path)      { return CALL(SYS_CREATE, path, 0, 0, 0); }
 int      make_directory(const char *path)   { return CALL(SYS_CREATE, path, 1, 0, 0); }
 int      delete_file(const char *path)      { return CALL(SYS_DELETE, path, 0, 0, 0); }
@@ -380,7 +380,7 @@ int read_directory(const char *path, file_info_t **entries) {
     for (int room = 32; ; room *= 2) {
         file_info_t *list = malloc((size_t)room * sizeof(file_info_t));
         if (!list) return ERR_NO_MEMORY;
-        int count = CALL(SYS_LIST_DIR, path, list, room, 0);
+        int count = CALL(SYS_LIST_DIR, path, list, room, sizeof(file_info_t));
         if (count > room) {
             free(list);
             continue;

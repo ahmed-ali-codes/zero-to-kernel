@@ -354,10 +354,10 @@ static int find(const char *path, found_t *f) {
  * Creating entries
  * -------------------------------------------------------------------------- */
 static void set_time(uint8_t *raw) {
-    rtc_time_t t;
-    if (rtc_read(&t) < 0) return;
-    put16(raw + ENT_TIME, ((uint32_t)t.hour << 11) | ((uint32_t)t.minute << 5) | (t.second / 2));
-    put16(raw + ENT_DATE, ((uint32_t)(t.year - 1980) << 9) | ((uint32_t)t.month << 5) | t.day);
+    uint32_t now = rtc_packed();
+    if (!now) return;
+    put16(raw + ENT_TIME, now & 0xFFFF);
+    put16(raw + ENT_DATE, now >> 16);
 }
 
 static int allowed_name(const char *name) {
@@ -539,6 +539,7 @@ static void fill_info(const found_t *f, file_info_t *info) {
     info->name[sizeof(info->name) - 1] = '\0';
     info->is_dir = is_dir(f);
     info->size   = info->is_dir ? 0 : (int)get32(f->raw + ENT_SIZE);
+    info->modified = (uint32_t)get16(f->raw + ENT_DATE) << 16 | get16(f->raw + ENT_TIME);
 }
 
 static int fat_stat(const char *path, file_info_t *info) {

@@ -8,6 +8,7 @@
 
 #include "../include/filesystem.h"
 #include "../include/memory.h"
+#include "../include/rtc.h"
 #include "../include/pmm.h"
 
 typedef struct node {
@@ -16,6 +17,7 @@ typedef struct node {
     uint32_t     size;
     uint32_t     room;             /* bytes that `data` has */
     int          is_dir;
+    uint32_t     modified;         /* as in file_info_t */
     struct node *next;
 } node_t;
 
@@ -40,6 +42,7 @@ static void fill_info(const node_t *n, file_info_t *info) {
     strcpy(info->name, strrchr(n->path, '/') + 1);
     info->size   = (int)n->size;
     info->is_dir = n->is_dir;
+    info->modified = n->modified;
 }
 
 static int ram_stat(const char *path, file_info_t *info) {
@@ -55,6 +58,7 @@ static int ram_create(const char *path, int is_dir) {
     memset(n, 0, sizeof(*n));
     strcpy(n->path, path);
     n->is_dir = is_dir;
+    n->modified = rtc_packed();
     n->next   = nodes;
     nodes     = n;
     return FS_OK;
@@ -81,6 +85,7 @@ static int ram_write(const char *path, const void *data, uint32_t len) {
     kfree(n->data);
     n->data = copy;
     n->size = n->room = len;
+    n->modified = rtc_packed();
     return FS_OK;
 }
 
@@ -97,6 +102,7 @@ static int ram_append(const char *path, const void *data, uint32_t len, uint32_t
     }
     memcpy(n->data + n->size, data, len);
     n->size += len;
+    n->modified = rtc_packed();
     return FS_OK;
 }
 

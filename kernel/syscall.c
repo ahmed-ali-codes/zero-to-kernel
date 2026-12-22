@@ -109,14 +109,26 @@ static int sys_append(const char *path, uint32_t data, uint32_t size, uint32_t e
     return fs_append(path, (const void *)data, size, expected);
 }
 
-static int sys_file_info(const char *path, uint32_t info) {
-    if (!writable(info, sizeof(file_info_t))) return ERR_FAILED;
-    return fs_info(path, (file_info_t *)info);
+/* How much of file_info_t the program knows, or 0 if that makes no sense */
+static uint32_t info_size(uint32_t size) {
+    if (size == 0) return offsetof(file_info_t, modified);
+    return size == sizeof(file_info_t) ? size : 0;
 }
 
-static int sys_list_dir(const char *path, uint32_t entries, uint32_t max) {
-    if (max > MAX_ENTRIES || !writable(entries, max * sizeof(file_info_t))) return ERR_FAILED;
-    return fs_list(path, (file_info_t *)entries, (int)max);
+static int sys_file_info(const char *path, uint32_t info, uint32_t size) {
+    file_info_t found;
+    size = info_size(size);
+    if (!size || !writable(info, size)) return ERR_FAILED;
+    int result = fs_info(path, &found);
+    if (result == FS_OK) memcpy((void *)info, &found, size);
+    return result;
+}
+
+static int sys_list_dir(const char *path, uint32_t entries, uint32_t max,
+                        uint32_t size) {
+    size = info_size(size);
+    if (!size || max > MAX_ENTRIES || !writable(entries, max * size)) return ERR_FAILED;
+    return fs_list(path, (void *)entries, size, (int)max);
 }
 
 static int sys_go_to(const char *path) {
@@ -131,8 +143,8 @@ static int locked_file_call(const registers_t *r, const char *path) {
         case SYS_READ_FILE:  return sys_read_file(path, r->ecx, r->edx, r->esi);
         case SYS_WRITE_FILE: return sys_write_file(path, r->ecx, r->edx);
         case SYS_APPEND:     return sys_append(path, r->ecx, r->edx, r->esi);
-        case SYS_FILE_INFO:  return sys_file_info(path, r->ecx);
-        case SYS_LIST_DIR:   return sys_list_dir(path, r->ecx, r->edx);
+        case SYS_FILE_INFO:  return sys_file_info(path, r->ecx, r->edx);
+        case SYS_LIST_DIR:   return sys_list_dir(path, r->ecx, r->edx, r->esi);
         case SYS_CREATE:     return fs_create(path, r->ecx != 0);
         case SYS_DELETE:     return fs_delete(path);
         case SYS_GO_TO:      return sys_go_to(path);

@@ -170,18 +170,19 @@ int fs_move(const char *from, const char *to) {
 }
 
 typedef struct {
-    file_info_t *entries;
+    char *entries;
+    uint32_t size;                       /* of one */
     int count, max;
 } listing_t;
 
 static void store_entry(const file_info_t *info, void *ctx) {
     listing_t *l = ctx;
-    if (l->count < l->max) l->entries[l->count] = *info;
+    if (l->count < l->max) memcpy(l->entries + (uint32_t)l->count * l->size, info, l->size);
     l->count++;
 }
 
-int fs_list(const char *dir, file_info_t *entries, int max) {
-    listing_t l = {entries, 0, max};
+int fs_list(const char *dir, void *entries, uint32_t size, int max) {
+    listing_t l = {entries, size, 0, max};
     file_info_t info;
     int result = fs_info(dir, &info);
     if (result < 0) return result;

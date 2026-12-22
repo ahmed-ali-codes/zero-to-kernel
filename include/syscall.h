@@ -48,8 +48,8 @@
 #define SYS_FILE_SIZE   6   /* (path)                       bytes              */
 #define SYS_READ_FILE   7   /* (path, offset, buffer, size) bytes read         */
 #define SYS_WRITE_FILE  8   /* (path, data, size)           replaces the file  */
-#define SYS_FILE_INFO  15   /* (path, file_info_t *)                           */
-#define SYS_LIST_DIR   16   /* (path, file_info_t *, max)   entries in there   */
+#define SYS_FILE_INFO  15   /* (path, file_info_t *, its size)                 */
+#define SYS_LIST_DIR   16   /* (path, file_info_t *, max, size of one) entries */
 #define SYS_CREATE     17   /* (path, is_directory)                            */
 #define SYS_DELETE     18   /* (path)                                          */
 #define SYS_GO_TO      19   /* (path)                       change directory   */
@@ -197,7 +197,20 @@ typedef struct {
     char name[PATH_MAX];            /* without the directory part */
     int  size;
     int  is_dir;
+    uint32_t modified;              /* see below; 0 = unknown. Programs from before
+                                       this was added pass 0 as the size, and do
+                                       not get it */
 } file_info_t;
+
+/* Date and time in one number, as FAT stores them: a later time is a larger number */
+#define PACK_TIME(year, month, day, hour, minute, second) \
+    (((uint32_t)(year) - 1980) << 25 | (uint32_t)(month) << 21 | (uint32_t)(day) << 16 | \
+     (uint32_t)(hour) << 11 | (uint32_t)(minute) << 5 | (uint32_t)(second) / 2)
+#define PACKED_YEAR(t)    (((t) >> 25) + 1980)
+#define PACKED_MONTH(t)   ((t) >> 21 & 15)
+#define PACKED_DAY(t)     ((t) >> 16 & 31)
+#define PACKED_HOUR(t)    ((t) >> 11 & 31)
+#define PACKED_MINUTE(t)  ((t) >> 5 & 63)
 
 typedef enum { TASK_FINISHED, TASK_STOPPED, TASK_CRASHED } task_end_t;
 

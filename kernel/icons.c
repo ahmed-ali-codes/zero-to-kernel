@@ -96,7 +96,7 @@ static void find_icons(void) {
         strcpy(icon->key, apps[i].label);
         icon->kind = apps[i].kind;
     }
-    int count = fs_list(DESKTOP_DIRECTORY, files, FILES_MAX);
+    int count = fs_list(DESKTOP_DIRECTORY, files, sizeof(files[0]), FILES_MAX);
     if (count > FILES_MAX) count = FILES_MAX;
     for (int i = 0; i < count; i++) {
         icon_t icon = {0};

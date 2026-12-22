@@ -122,3 +122,9 @@ int rtc_read(rtc_time_t *out) {
     add_minutes(out, settings.time_zone);
     return 0;
 }
+
+uint32_t rtc_packed(void) {
+    rtc_time_t t;
+    if (rtc_read(&t) < 0) return 0;
+    return PACK_TIME(t.year, t.month, t.day, t.hour, t.minute, t.second);
+}

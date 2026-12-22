@@ -46,20 +46,21 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
 | Files | Copy, move, rename and delete, also whole folders and several items at once; drag items into folders, to other windows and to the desktop; search by name; sort by name, date or size; properties with the size of whole folders; right-click menu; deleted files can be restored from the trash |
 | Calculator | Decimal numbers with 12 digits, percent, `*` and `/` before `+` and `-` |
-| Notepad | Find and replace, undo and redo, copy and paste |
+| Notepad | Line numbers, find and replace, undo and redo, copy and paste |
+| Screenshots | Print Screen saves a picture of the screen on the desktop |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
 | Sound | AC'97 sound card, several programs at a time; plays WAV files |
 | Memory | Uses all RAM up to 2 GB: page allocator plus a growing heap (kmalloc/kfree) |
 | Memory protection | Paging; each program has its own memory and runs in user mode |
 | Multitasking | Round-robin, 100 switches per second, up to 15 programs including shells |
-| Programs | ELF files loaded from `/bin`, 52 system calls, sources in `user/`; they can open windows |
+| Programs | ELF files loaded from `/bin`, 53 system calls, sources in `user/`; they can open windows |
 | Disk | IDE hard disk (DMA, or PIO if that is not possible), first disk found; other programs run while it is busy |
 | Filesystem | FAT16 with long names, readable from Linux; falls back to RAM without a disk |
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
-| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl, Alt+Tab, Alt+F4, Numpad |
+| Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl, Alt+Tab, Alt+F4, Print Screen, Numpad |
 | Mouse | IRQ12, PS/2 IntelliMouse, movement, left button, scroll wheel |
-| Shell | 40+ commands (calculator, passgen, todo manager, notes), Tab completion, history that is kept after a restart. A normal program: if it crashes, only its terminal starts a new one |
+| Shell | 40+ commands (calculator, passgen, todo manager, notes), Tab completion, history that can be searched and is kept after a restart. A normal program: if it crashes, only its terminal starts a new one |
 | Text Editor | Fullscreen editor (`MiniEdit`) with arrow-key cursor movement; ESC saves |
 
 Known limits: paths up to 63 characters, no network, one user, one screen size, no sound recording.
@@ -158,6 +159,8 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - In a terminal, select text with the mouse. Ctrl+C copies it and Ctrl+V pastes. Without a selection, Ctrl+C stops the running program.
 - In Notepad: Ctrl+C, X, V, A, Z, Y, S, O, N, F and H, or the buttons at the top. Select with the mouse or Shift+arrows.
 - Ctrl+F in Notepad finds text: Enter goes to the next place, the up arrow to the one before. Ctrl+H replaces it: Enter this one, the down arrow skips it, Ctrl+A replaces all.
+- Ctrl+G in Notepad goes to a line. Ctrl+L hides the line numbers or shows them again.
+- Print Screen saves the screen as `/desktop/screenshot.bmp`, then `screenshot 2.bmp` and so on. An open menu is in the picture, the mouse pointer is not. Double-click the picture to look at it; `P` opens it in Paint. If your own computer takes the key, run `screenshot` in a terminal.
 - Closing a terminal also stops the programs you started in it.
 - If a program does not react to the close button, click it again to stop the program.
 - In Files, double-click or Enter opens an item and Backspace goes up. Programs start, WAV files are played, pictures are shown, other files open in Notepad.
@@ -170,6 +173,7 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - In Files, click "Name", "Modified" or "Size" above the list to sort by it. A second click turns the order around.
 - In Files and for icons on the desktop, Ctrl+I or "Properties" in the right-click menu shows the size of files and of whole folders, and what is in them.
 - In a terminal, the Tab key completes commands, programs and names. If several fit, it lists them.
+- In a terminal, Ctrl+R finds an old command: type a part of it. Ctrl+R again goes to the one before, Enter runs it, Escape cancels.
 - Copying something large shows its progress. "Cancel" or Escape stops it; no half-copied file is left.
 - Closing a terminal with unsaved work in `edit` asks first.
 - Hold Ctrl while you drop files to copy them instead. In VirtualBox, use the left Ctrl key: the right one belongs to VirtualBox.
@@ -324,7 +328,7 @@ date          — show the current date and time
 alive         — show CPU uptime
 calc [expr]   — mathematical calculator (+, -, *, /)
 color [color] — change terminal font color (red, green, blue, yellow, etc.)
-history       — show the last commands; they are kept after a restart
+history       — show the last commands; they are kept after a restart (Ctrl+R searches)
 history clear — forget them
 todo [opts]   — list, add, complete, or clear todo list items
 passgen [len] — generate random password strings
@@ -405,6 +409,7 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `pictures [file]` | Shows PNG, JPEG and BMP pictures (window) |
 | `paint [file]` | Draws pictures (window) |
 | `wallpaper [file]`, `wallpaper off` | Picture behind the windows |
+| `screenshot` | Saves a picture of the screen on the desktop, like Print Screen |
 | `snake` | Snake game (window) |
 | `shell`, `edit` | The shell and MiniEdit are programs, too |
 | `crash [how]` | Crashes on purpose; shows that memory protection works |

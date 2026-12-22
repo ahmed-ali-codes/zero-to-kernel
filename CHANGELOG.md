@@ -31,6 +31,9 @@ All notable changes to the **MiniOS** operating system will be documented in thi
 - Notepad can redo and replace text.
 - The command history is kept after a restart. `history clear` deletes it.
 - Long lines in a terminal wrap again when its window gets wider or narrower.
+- Print Screen (or `screenshot`) saves a picture of the screen on the desktop.
+- Ctrl+R in a terminal searches the command history.
+- Notepad shows line numbers and goes to a line with Ctrl+G. The bottom line counts lines instead of rows.
 - Progress and a Cancel button while copying large files.
 - Warning before a terminal with unsaved work is closed.
 - `open` opens a file, program or directory from a terminal.

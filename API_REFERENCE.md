@@ -264,6 +264,7 @@ From [user/lib.h](user/lib.h):
 | `get_time(time)`, `get_system(info)` | Date and time, memory and disk |
 | `get_settings(&settings)`, `change_settings(&settings, save)` | Volume, time zone and colours |
 | `get_screen(&screen)`, `show_wallpaper(pixels, width, height)` | Size of the screen, picture behind the windows |
+| `copy_screen(pixels, width, height)` | What is on the screen, without the mouse pointer; the size has to be that of `get_screen()` |
 | `copy_text(...)`, `paste_text(...)` | The clipboard |
 | `start_drag(paths, length, label)` | Files are dragged out of our window from now on. Tabs separate the paths |
 | `dropped_paths(&paths)` | What was dragged, after `EVENT_DROP`; to move or copy it, see [user/dropped.h](user/dropped.h) |

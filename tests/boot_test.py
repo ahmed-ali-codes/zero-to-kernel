@@ -1062,6 +1062,7 @@ def cell(column, row):
 def test_icon_places(vm):
     """Move icons, rename and delete a file. The places are kept."""
     column = cell(3, 6)[0]
+    vm.wait_for_color((500, 36), BLUE)               # the desktop is there
     empty = {row: vm.colors(cell(3, row))[0] for row in (5, 6, 7)}
     vm.click(*cell(0, 3), to=cell(3, 7))            # Paint
     vm.click(*cell(3, 7), to=cell(3, 6))            # at once: this is no double click
@@ -1202,6 +1203,7 @@ def test_several_icons(vm):
         return cell(column, row)[0] - 8, cell(column, row)[1] - 10
 
     vm.wait_for_color(paper(0, 7), white)
+    vm.wait_for_color((500, 36), BLUE)               # the desktop is there
     empty = {row: vm.colors(paper(3, row))[0] for row in (5, 6, 7)}
     vm.click(900, 440, to=(1010, 590))              # around the first two
     vm.click(*cell(0, 5), to=cell(3, 6))

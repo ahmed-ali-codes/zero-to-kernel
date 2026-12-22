@@ -1397,6 +1397,98 @@ def test_tab_key(vm):
     vm.wait_for(re.escape(PROMPT) + "$")
 
 
+def test_find(vm):
+    """Find text in Notepad and type something else in its place."""
+    boot(vm)
+    vm.run("new /root/find.txt")
+    vm.type("write /root/find.txt\nThe cat, the dog and THE end\n")
+    time.sleep(0.4)
+    vm.type("run notepad /root/find.txt &\n")
+    vm.wait_for("started")
+    time.sleep(0.7)
+
+    def find(*keys):
+        vm.key("ctrl-f")
+        for key in keys:
+            if len(key) > 3 or key in ("up", "ret", "esc"):
+                vm.key(key)
+            else:
+                vm.type(key)
+        vm.key("esc")
+        time.sleep(0.2)
+
+    find("the", "ret", "ret")                       # the third one
+    vm.type("3")
+    find("up")                                      # none is behind it: before it
+    vm.type("2")
+    find("backspace", "backspace", "backspace", "zzz")      # not found: nothing changes
+    find("backspace", "backspace", "backspace", "the", "ret", "ret")    # around the end
+    vm.type("1")
+    vm.key("ctrl-s")
+    vm.key("alt-f4")
+    vm.wait_for_color((500, 30), BLUE)
+    expect(vm.run("see /root/find.txt"), "1 cat, 2 dog and 3 end")
+
+
+def test_properties(vm):
+    """The box with the properties opens, counts and closes."""
+    for command in ("mkd /p", "mkd /p/box", "new /p/a.txt"):
+        vm.run(command)
+    vm.type("files /p &\n")
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.5)
+    # The box is in the middle of the window, and as high as there is to say
+    paper = vm.colors((640, 480))[0]
+
+    def box(end):
+        vm.wait_for_color((640, end - 4), (0xFB, 0xFB, 0xFC))
+        vm.wait_for_color((640, end + 4), paper)
+        vm.key("esc")
+        vm.wait_for_color((640, 300), paper)
+
+    vm.key("ctrl-i")
+    box(404)                                        # a directory
+    vm.key("down")
+    vm.key("ctrl-i")
+    box(394)                                        # a file
+    vm.key("ctrl-a")
+    vm.key("ctrl-i")
+    box(374)                                        # both
+    vm.key("alt-f4")
+    time.sleep(0.4)
+    vm.type("\n")
+    vm.wait_for("files finished")
+
+
+def test_wrapping(vm):
+    """Text wraps again when a terminal gets another width, also what is being typed."""
+    vm.type("cls\n")
+    time.sleep(0.4)
+    text = "abcdefghij" * 6
+    vm.type("wrt " + text)
+    for _ in range(3):
+        vm.key("left")
+    vm.click(681, 200, to=(401, 200))               # less than 50 columns
+    time.sleep(0.5)
+    vm.type("X")
+    vm.click(393, 200, to=(881, 200))               # over 100
+    time.sleep(0.5)
+    vm.type("Y\n")
+    result = text[:-3] + "XYhij"
+    vm.wait_for("\n" + result + "\n")
+    time.sleep(0.3)
+    vm.click(881, 200, to=(401, 200))
+    time.sleep(0.5)
+    # The result takes up two rows now, after the command in two rows and an empty one
+    vm.click(44, 56 + 3 * 16, to=(44 + 40 * 8, 56 + 4 * 16))
+    vm.key("ctrl-c")
+    vm.type("wrt =")
+    vm.key("ctrl-v")
+    vm.type("\n")
+    vm.wait_for("\n=" + result + "\n")
+    vm.wait_for(re.escape(PROMPT) + "$")
+
+
 def test_copy_progress(vm):
     """On a slow disk: cancel one copy, and let one finish."""
     vm.type("bigfile /desktop/big.bin 5000\n")
@@ -1577,6 +1669,7 @@ REPLACE_TESTS = [test_boot, test_copy_and_replace, test_power_off]
 REPLACE_IN_RAM_TESTS = [test_boot_without_disk] + REPLACE_TESTS[1:]
 UNDO_TESTS = [test_boot, test_undo, test_power_off]
 UNDO_IN_RAM_TESTS = [test_boot_without_disk] + UNDO_TESTS[1:]
+FIND_TESTS = [test_find, test_properties, test_wrapping, test_power_off]
 SORTING_TESTS = [test_boot, test_sorting, test_tab_key, test_power_off]
 SORTING_IN_RAM_TESTS = [test_boot_without_disk] + SORTING_TESTS[1:]
 PROGRESS_TESTS = [test_boot, test_copy_progress, test_power_off]
@@ -1754,6 +1847,9 @@ def main():
         def undo_in_ram():
             return machine("undo-in-ram", UNDO_IN_RAM_TESTS)
 
+        def find():
+            return machine("find", FIND_TESTS, disk=new_disk(workdir, "find.img", programs))
+
         def sorting():
             return machine("sorting", SORTING_TESTS, disk=new_disk(workdir, "sorting.img", programs))
 
@@ -1785,7 +1881,7 @@ def main():
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
                   icons_in_ram, places, move, move_in_ram, replace,
-                  replace_in_ram, undo, undo_in_ram, sorting, sorting_in_ram, progress, several, start_menu,
+                  replace_in_ram, undo, undo_in_ram, find, sorting, sorting_in_ram, progress, several, start_menu,
                   calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))

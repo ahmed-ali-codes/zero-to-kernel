@@ -86,6 +86,7 @@ static void mark(terminal_t *t, int first, int last) {
 
 static void blank_row(terminal_t *t, int row) {
     for (int col = 0; col < TERMINAL_MAX_COLS; col++) t->cells[row][col] = cell(t->color, ' ');
+    t->wrapped[row] = 0;
 }
 
 static void clear(terminal_t *t) {
@@ -105,10 +106,12 @@ static void show_latest(terminal_t *t) {
 /* Move the first row to the history and all others up */
 static void scroll_up(terminal_t *t) {
     memcpy(t->history[t->history_head], t->cells[0], sizeof(t->cells[0]));
+    t->history_wrapped[t->history_head] = t->wrapped[0];
     t->history_head = (t->history_head + 1) % HISTORY_LINES;
     if (t->history_count < HISTORY_LINES) t->history_count++;
     t->first_line++;
     memcpy(t->cells[0], t->cells[1], (uint32_t)(t->rows - 1) * sizeof(t->cells[0]));
+    for (int row = 0; row < t->rows - 1; row++) t->wrapped[row] = t->wrapped[row + 1];
     blank_row(t, t->rows - 1);
 }
 
@@ -116,14 +119,18 @@ static void scroll_up(terminal_t *t) {
 static void scroll_down(terminal_t *t) {
     for (int row = t->rows - 1; row > 0; row--) {
         memcpy(t->cells[row], t->cells[row - 1], sizeof(t->cells[0]));
+        t->wrapped[row] = t->wrapped[row - 1];
     }
     t->history_head = (t->history_head + HISTORY_LINES - 1) % HISTORY_LINES;
     t->history_count--;
     t->first_line--;
     memcpy(t->cells[0], t->history[t->history_head], sizeof(t->cells[0]));
+    t->wrapped[0] = t->history_wrapped[t->history_head];
 }
 
-static void next_line(terminal_t *t) {
+/* `wrapped`: only because this row is full */
+static void next_line(terminal_t *t, int wrapped) {
+    t->wrapped[t->row] = (uint8_t)(wrapped ? t->cols : 0);
     mark(t, t->row, t->row);                   /* the cursor leaves this row */
     t->col = 0;
     if (++t->row < t->rows) return;
@@ -136,7 +143,7 @@ static void next_line(terminal_t *t) {
 static void put(terminal_t *t, char c) {
     show_latest(t);
     if (c == '\n') {
-        next_line(t);
+        next_line(t, 0);
     } else if (c == '\r') {
         t->col = 0;
     } else if (c == '\b') {
@@ -151,10 +158,10 @@ static void put(terminal_t *t, char c) {
     } else if (c == '\t') {
         int stop = (t->col + TAB_WIDTH) / TAB_WIDTH * TAB_WIDTH;
         while (t->col < stop) t->cells[t->row][t->col++] = cell(t->color, ' ');
-        if (t->col >= t->cols) next_line(t);
+        if (t->col >= t->cols) next_line(t, 1);
     } else {
         t->cells[t->row][t->col++] = cell(t->color, c);
-        if (t->col >= t->cols) next_line(t);
+        if (t->col >= t->cols) next_line(t, 1);
     }
     mark(t, t->row, t->row);
 }
@@ -164,6 +171,12 @@ static const uint16_t *find_line(const terminal_t *t, int line) {
     if (line >= t->first_line) return t->cells[line - t->first_line];
     int back = t->first_line - line;
     return t->history[(t->history_head - back + HISTORY_LINES) % HISTORY_LINES];
+}
+
+static int line_wrapped(const terminal_t *t, int line) {
+    if (line >= t->first_line) return t->wrapped[line - t->first_line];
+    int back = t->first_line - line;
+    return t->history_wrapped[(t->history_head - back + HISTORY_LINES) % HISTORY_LINES];
 }
 
 uint16_t terminal_cell(const terminal_t *t, int row, int col) {
@@ -185,11 +198,120 @@ static void add_key(terminal_t *t, char key) {
     task_wake((const void *)t->keys);
 }
 
-void terminal_resize(terminal_t *t, int rows, int cols) {
-    if (rows < TERMINAL_MIN_ROWS || rows > TERMINAL_MAX_ROWS ||
-        cols < TERMINAL_MIN_COLS || cols > TERMINAL_MAX_COLS) return;
-    show_latest(t);
+/* --------------------------------------------------------------------------
+ * Another size
+ * -------------------------------------------------------------------------- */
 
+/* Which of the new rows is which. They are counted from the oldest in the history. */
+typedef struct {
+    int rows, cols;                            /* the new size */
+    int total;
+    int top;                                   /* the first one on the screen */
+    int cursor_row, cursor_col;
+} layout_t;
+
+static int is_blank(uint16_t c) {
+    return (c & 0xF0FF) == ' ';                /* on black */
+}
+
+/* Where a new row belongs in `t`, NULL if there is no place for it any more */
+static uint16_t *place(terminal_t *t, const layout_t *l, int row, uint8_t **wrapped) {
+    int start = l->top > HISTORY_LINES ? l->top - HISTORY_LINES : 0;
+    if (row < start || row >= l->top + l->rows) return 0;
+    *wrapped = row < l->top ? &t->history_wrapped[row - start] : &t->wrapped[row - l->top];
+    return row < l->top ? t->history[row - start] : t->cells[row - l->top];
+}
+
+/* Divide all lines of `old` into rows again, up to the row `last` of the screen.
+ * Without `t`, only find out what is where. */
+static void lay_out(const terminal_t *old, int last, layout_t *l, terminal_t *t) {
+    int row = 0, end = old->first_line + last + 1;
+    for (int line = old->first_line - old->history_count; line < end; ) {
+        /* All rows that this text takes up now, and how long it is */
+        int next = line, size = 0, length = 0, cursor = -1, top = -1, more = 1;
+        for (; more; next++) {
+            const uint16_t *cells = find_line(old, next);
+            int wrapped = line_wrapped(old, next);
+            int width   = wrapped ? wrapped : TERMINAL_MAX_COLS;
+            if (next == old->first_line)            top    = size;
+            if (next == old->first_line + old->row) cursor = size + old->col;
+            for (int col = 0; col < width; col++) {
+                if (!is_blank(cells[col])) length = size + col + 1;
+            }
+            size += width;
+            more  = wrapped && next + 1 < end;
+        }
+        if (cursor > length) length = cursor;
+        int count = length ? (length + l->cols - 1) / l->cols : 1;
+        if (cursor >= 0 && cursor / l->cols == count) count++;      /* after a full row */
+
+        if (t) {
+            uint8_t *wrapped;
+            for (int i = 0; i < count; i++) {
+                uint16_t *to = place(t, l, row + i, &wrapped);
+                if (!to) continue;
+                for (int col = 0; col < TERMINAL_MAX_COLS; col++) to[col] = cell(t->color, ' ');
+                *wrapped = (uint8_t)(i + 1 < count ? l->cols : 0);
+            }
+            for (int at = 0, from = line; from < next; from++) {
+                const uint16_t *cells = find_line(old, from);
+                int width = line_wrapped(old, from) ? line_wrapped(old, from) : TERMINAL_MAX_COLS;
+                for (int col = 0; col < width && at < length; col++, at++) {
+                    uint16_t *to = place(t, l, row + at / l->cols, &wrapped);
+                    if (to) to[at % l->cols] = cells[col];
+                }
+            }
+        } else {
+            if (top >= 0) l->top = row + (top / l->cols < count ? top / l->cols : count - 1);
+            if (cursor >= 0) {
+                l->cursor_row = row + cursor / l->cols;
+                l->cursor_col = cursor % l->cols;
+            }
+        }
+        row += count;
+        line = next;
+    }
+    l->total = row;
+}
+
+/* Returns 0 if there is no memory for it */
+static int wrap_again(terminal_t *t, int rows, int cols) {
+    terminal_t *old = kmalloc(sizeof(*old));
+    if (!old) return 0;
+    memcpy(old, t, sizeof(*old));
+
+    int last = t->rows - 1;                    /* the last row with something in it */
+    for (; last > t->row; last--) {
+        int col = 0;
+        while (col < TERMINAL_MAX_COLS && is_blank(t->cells[last][col])) col++;
+        if (col < TERMINAL_MAX_COLS) break;
+    }
+    layout_t l = {rows, cols, 0, 0, 0, 0};
+    lay_out(old, last, &l, 0);
+
+    /* If the screen was full, show the end of the text, and as much of what is before
+     * it as there is room for. If not, the first row stays unless the text is too
+     * long now. The cursor always stays. */
+    if (last == t->rows - 1 || l.top < l.total - rows) l.top = l.total - rows;
+    if (l.top > l.cursor_row) l.top = l.cursor_row;
+    if (l.top < 0) l.top = 0;
+
+    for (int row = 0; row < TERMINAL_MAX_ROWS; row++) blank_row(t, row);
+    lay_out(old, last, &l, t);
+    kfree(old);
+    t->history_count = l.top < HISTORY_LINES ? l.top : HISTORY_LINES;
+    t->history_head  = t->history_count % HISTORY_LINES;
+    t->first_line    = l.top;
+    t->rows     = rows;
+    t->cols     = cols;
+    t->row      = l.cursor_row - l.top;
+    t->col      = l.cursor_col;
+    t->selected = 0;                           /* its places are others now */
+    return 1;
+}
+
+/* Every row stays as it is; the end is not shown if there is no room for it */
+static void cut_off(terminal_t *t, int rows, int cols) {
     /* Keep the row with the cursor. If it is the last one, rows that did not
      * fit any more come back when there is room. */
     int at_end = t->row == t->rows - 1;
@@ -206,10 +328,20 @@ void terminal_resize(terminal_t *t, int rows, int cols) {
     }
     t->cols = cols;
     if (t->col >= cols) t->col = cols - 1;
+}
+
+void terminal_resize(terminal_t *t, int rows, int cols) {
+    if (rows < TERMINAL_MIN_ROWS || rows > TERMINAL_MAX_ROWS ||
+        cols < TERMINAL_MIN_COLS || cols > TERMINAL_MAX_COLS) return;
+    uint32_t flags = interrupts_off();
+    show_latest(t);
+    /* Full-screen programs draw everything again themselves */
+    if (cols == t->cols || t->held_by || !wrap_again(t, rows, cols)) cut_off(t, rows, cols);
     t->dirty_first = 0;
     t->dirty_last  = rows - 1;
     if (t->held_by && t->held_by == t->foreground) add_key(t, KEY_RESIZE);
     screen_update(t);
+    interrupts_restore(flags);
 }
 
 void terminal_emergency(void) {
@@ -341,21 +473,20 @@ void terminal_copy(terminal_t *t) {
     if (!t->selected) return;
     char *text = kmalloc((HISTORY_LINES + TERMINAL_MAX_ROWS) * (TERMINAL_MAX_COLS + 1));
     if (!text) return;
-    uint32_t length = 0;
+    uint32_t length = 0, end = 0;                  /* `end`: without spaces at the end */
     for (int line = t->first_line - t->history_count; line < t->first_line + t->rows; line++) {
         int first, last, ignored;
         if (!selected_part(t, line, &first, &last)) continue;
         const uint16_t *cells = find_line(t, line);
-        uint32_t end = length;                     /* without spaces at the end */
         for (int col = first; col <= last; col++) {
             char c = (char)cells[col];
             text[length++] = c >= 32 && c < 127 ? c : ' ';
             if (text[length - 1] != ' ') end = length;
         }
-        /* A line that reaches the right side goes on in the next one */
-        if (last == t->cols - 1 && end == length && end > 0) continue;
+        if (line_wrapped(t, line) && last == t->cols - 1) continue;    /* goes on */
         length = end;
         if (selected_part(t, line + 1, &ignored, &ignored)) text[length++] = '\n';
+        end = length;
     }
     clipboard_set(text, length);
     kfree(text);

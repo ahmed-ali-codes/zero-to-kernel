@@ -32,6 +32,9 @@ typedef struct {
      * `cols` are in use. */
     uint16_t cells[TERMINAL_MAX_ROWS][TERMINAL_MAX_COLS];
     uint16_t history[HISTORY_LINES][TERMINAL_MAX_COLS];   /* lines that scrolled off */
+    /* A row that was too long for its text goes on in the next one. This is how
+     * many cells it had then, 0 if the text ends in it. */
+    uint8_t  wrapped[TERMINAL_MAX_ROWS], history_wrapped[HISTORY_LINES];
     int      rows, cols;
     int      history_head, history_count;
     int      view;                     /* lines scrolled back, 0 = none */
@@ -60,8 +63,8 @@ extern terminal_t boot_terminal;
 
 void terminal_init(terminal_t *t);
 
-/* Change the number of rows and columns, within the limits. A full-screen
- * program in the foreground gets KEY_RESIZE. */
+/* Change the number of rows and columns, within the limits. Long lines are
+ * wrapped again. A full-screen program in the foreground gets KEY_RESIZE. */
 void terminal_resize(terminal_t *t, int rows, int cols);
 
 /* Print to the boot terminal from now on, whichever task is running, and

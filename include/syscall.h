@@ -70,7 +70,9 @@
                                                             the time zone of
                                                             the settings       */
 #define SYS_SYSTEM     26   /* (system_info_t *)            memory and disk    */
-#define SYS_POWER      27   /* (POWER_OFF or POWER_RESTART)                    */
+#define SYS_POWER      27   /* (POWER_OFF or POWER_RESTART, anyway)    ERR_UNSAVED if
+                                                            work would be lost and
+                                                            `anyway` is 0      */
 
 /* Windows. A program draws in its own memory and passes the result on. */
 #define SYS_WINDOW_OPEN   28   /* (title, width, height)    window id          */
@@ -137,6 +139,11 @@
                                                             taskbar for a few
                                                             seconds            */
 
+#define SYS_UNSAVED       48   /* (yes)                     would ending us lose work
+                                                            of the user? Asked
+                                                            about before MiniOS
+                                                            is powered off     */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 
@@ -161,6 +168,7 @@
 #define ERR_NO_GRAPHICS    (-16)
 #define ERR_NO_SOUND       (-17)
 #define ERR_INTO_ITSELF    (-18)
+#define ERR_UNSAVED        (-19)
 
 /* --------------------------------------------------------------------------
  * Data passed between the kernel and programs

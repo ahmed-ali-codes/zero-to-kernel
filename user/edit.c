@@ -233,6 +233,7 @@ static void insert_char(char c)
     }
     edit_buffer[cursor++] = c;
     edit_buffer[++edit_buffer_len] = '\0';
+    set_unsaved(1);
 }
 
 /* --------------------------------------------------------------------------
@@ -249,6 +250,7 @@ static void handle_backspace_key(void)
     }
     edit_buffer_len--;
     out_of_memory = 0;
+    set_unsaved(1);
 }
 
 /* --------------------------------------------------------------------------

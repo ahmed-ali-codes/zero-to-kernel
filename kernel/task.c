@@ -41,6 +41,7 @@ typedef struct {
     uint32_t    wake_at;          /* tick that ends SLEEPING */
     int         timed;            /* WAITING also ends at that tick */
     int         killed;           /* must end before returning to user mode */
+    int         unsaved;          /* ending it would lose work of the user */
     int         crashed;
     int         exit_code;
 } task_t;
@@ -298,6 +299,19 @@ void task_set_cwd(const char *path)  { strcpy(tasks[current].cwd, path); }
 
 void task_set_terminal(terminal_t *t) { tasks[current].terminal = t; }
 void task_give_to_kernel(int id)      { tasks[id].parent = 0; }
+
+void task_set_unsaved(int yes) { tasks[current].unsaved = yes; }
+
+int task_with_unsaved(void) {
+    for (int id = 1; id < TASK_MAX; id++) {
+        const task_t *t = &tasks[id];
+        if (t->unsaved && !t->killed && t->state != UNUSED && t->state != ENDED) return id;
+    }
+    return 0;
+}
+
+const char *task_name(int id)        { return tasks[id].name; }
+terminal_t *task_terminal_of(int id) { return tasks[id].terminal; }
 
 void task_kill_users_of(const terminal_t *terminal) {
     for (int id = 1; id < TASK_MAX; id++) {

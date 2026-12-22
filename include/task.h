@@ -83,6 +83,14 @@ int task_kill(int id);
 /* The terminal that the running task prints to; NULL for none */
 void task_set_terminal(terminal_t *terminal);
 
+/* Would ending the running task lose work of the user? */
+void task_set_unsaved(int yes);
+
+/* A task with unsaved work, or 0; its name and terminal */
+int         task_with_unsaved(void);
+const char *task_name(int id);
+terminal_t *task_terminal_of(int id);
+
 /* For closing a terminal: stop its programs, see whether they are gone */
 void task_kill_users_of(const terminal_t *terminal);
 int  task_uses_terminal(const terminal_t *terminal);

@@ -112,8 +112,9 @@ void     zone_text(char *text, int zone);         /* e.g. "UTC+5:30", for a time
 int      get_screen(screen_info_t *screen);
 int      show_wallpaper(const uint32_t *pixels, int width, int height);   /* see picture.h */
 void     notice(const char *text);                /* above the taskbar for a few seconds */
-void     power_off(void);
-void     restart(void);
+int      power_off(int anyway);                    /* return only if there is unsaved work */
+int      restart(int anyway);                      /* and `anyway` is 0 */
+void     set_unsaved(int yes);                     /* do we have any? */
 
 /* Helpers */
 void     join_arguments(int argc, char **argv, int first, char *path);

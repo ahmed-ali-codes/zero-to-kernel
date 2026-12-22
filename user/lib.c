@@ -51,8 +51,8 @@ int      get_time(rtc_time_t *time)         { return CALL(SYS_TIME, time, 0, 0, 
 int      get_settings(settings_t *s)         { return CALL(SYS_SETTINGS, s, 0, 0, 0); }
 int      change_settings(const settings_t *s, int save) { return CALL(SYS_CHANGE, s, save, 0, 0); }
 int      get_system(system_info_t *info)    { return CALL(SYS_SYSTEM, info, 0, 0, 0); }
-void     power_off(void)                    { CALL(SYS_POWER, POWER_OFF, 0, 0, 0); }
-void     restart(void)                      { CALL(SYS_POWER, POWER_RESTART, 0, 0, 0); }
+int      power_off(int anyway)              { return CALL(SYS_POWER, POWER_OFF, anyway, 0, 0); }
+int      restart(int anyway)                { return CALL(SYS_POWER, POWER_RESTART, anyway, 0, 0); }
 
 int read_file(const char *path, uint32_t offset, void *buffer, size_t size) {
     return CALL(SYS_READ_FILE, path, offset, buffer, size);
@@ -128,6 +128,7 @@ const char *error_text(int error) {
         case ERR_NO_GRAPHICS:   return "needs graphics, but MiniOS runs in text mode";
         case ERR_TOO_MANY:      return "too many are open";
         case ERR_NO_SOUND:      return "no sound card";
+        case ERR_UNSAVED:       return "there is unsaved work";
         case ERR_INTO_ITSELF:   return "cannot be put into itself";
         default:                return "not possible";
     }
@@ -298,6 +299,12 @@ int copy_text(const char *text, size_t length) { return CALL(SYS_COPY, text, len
 
 int start_drag(const char *paths, size_t length, const char *label) {
     return CALL(SYS_DRAG, paths, length, label, 0);
+}
+
+void set_unsaved(int yes) {
+    static int last = 0;
+    if (yes != last) CALL(SYS_UNSAVED, yes, 0, 0, 0);
+    last = yes;
 }
 
 void notice(const char *text) {

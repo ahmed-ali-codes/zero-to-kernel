@@ -350,7 +350,11 @@ static int system_call(const registers_t *r) {
             if (!writable(r->ebx, sizeof(rtc_time_t))) return ERR_FAILED;
             return rtc_read((rtc_time_t *)r->ebx);
         case SYS_SYSTEM:   return sys_system(r->ebx);
+        case SYS_UNSAVED:
+            task_set_unsaved(r->ebx != 0);
+            return 0;
         case SYS_POWER:
+            if (!r->ecx && task_with_unsaved()) return ERR_UNSAVED;
             if (fs_lock() < 0) return ERR_FAILED;     /* not halfway a write */
             if (r->ebx == POWER_RESTART) power_restart();
             power_off();

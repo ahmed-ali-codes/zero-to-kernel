@@ -410,7 +410,7 @@ static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL 
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
        MENU_ARRANGE, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
        MENU_COPY, MENU_PASTE, MENU_CLOSE, MENU_RESTART, MENU_POWER_OFF, MENU_RESTART_NOW,
-       MENU_POWER_OFF_NOW, MENU_CANCEL, MENU_START };
+       MENU_POWER_OFF_NOW, MENU_UNSAVED, MENU_CANCEL, MENU_START };
 
 /* Where the icons are */
 static rect_t icon_area(void) { return rect(0, 8, screen.width, bar().y - 8); }
@@ -828,10 +828,35 @@ static void open_start_menu(void) {
     show_above_start();
 }
 
-/* Text that is not saved would be lost, so one click is not enough */
-static void ask_first(const char *label, int id) {
+/* Show the window with unsaved work: the program's own one, or else its terminal */
+static void show_unsaved(void) {
+    int id = task_with_unsaved();
+    window_t *found = 0;
+    for (int i = 0; id && i < WINDOW_MAX; i++) {
+        window_t *w = &window_slots[i];
+        if (!w->used || w->closed) continue;
+        if (w->owner == id) found = w;
+        else if (!found && w->terminal && w->terminal == task_terminal_of(id)) found = w;
+    }
+    if (found) window_raise(found);
+}
+
+/* One click is not enough, and work that is not saved must not get lost */
+static void ask_first(int restart) {
+    int unsaved = task_with_unsaved();
     menu_clear(&menu);
-    menu_add(&menu, label, id);
+    if (unsaved) {
+        char text[TASK_NAME_MAX + 24];
+        strcpy(text, task_name(unsaved));
+        strcat(text, " has unsaved work.");
+        desktop_notice(text);
+        menu_add(&menu, "Show unsaved work", MENU_UNSAVED);
+        menu_add(&menu, restart ? "Restart, do not save" : "Power off, do not save",
+                 restart ? MENU_RESTART_NOW : MENU_POWER_OFF_NOW);
+    } else {
+        menu_add(&menu, restart ? "Restart now" : "Power off now",
+                 restart ? MENU_RESTART_NOW : MENU_POWER_OFF_NOW);
+    }
     menu_add(&menu, "Cancel", MENU_CANCEL);
     show_above_start();
 }
@@ -859,8 +884,9 @@ static void choose(int id) {
             desktop_redraw(icon_area());
             break;
         case MENU_DELETE:     delete_icon();           break;
-        case MENU_RESTART:    ask_first("Restart now", MENU_RESTART_NOW);      break;
-        case MENU_POWER_OFF:  ask_first("Power off now", MENU_POWER_OFF_NOW);  break;
+        case MENU_RESTART:    ask_first(1);            break;
+        case MENU_POWER_OFF:  ask_first(0);            break;
+        case MENU_UNSAVED:    show_unsaved();          break;
         case MENU_RESTART_NOW: case MENU_POWER_OFF_NOW:
             if (fs_lock() < 0) break;                  /* not halfway a write */
             if (id == MENU_RESTART_NOW) power_restart();

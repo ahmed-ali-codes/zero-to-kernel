@@ -711,6 +711,7 @@ int main(int argc, char **argv) {
     for (;;) {
         event_t event;
         int all = 0;
+        set_unsaved(modified());
         if (next_event(&event, -1) < 0) return 0;
         /* Draw only once for everything that has happened meanwhile */
         do {

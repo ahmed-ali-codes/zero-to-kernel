@@ -961,14 +961,21 @@ static void cmd_whoiam(void) {
   print("root\n");
 }
 
-static void cmd_rst(void) {
-  print("Restarting OS...\n");
-  restart();
+/* `command` is the one that does it without asking */
+static void warn_about_unsaved(int result, const char *command) {
+  if (result != ERR_UNSAVED) return;
+  printf("Stopped: a program has unsaved work. Save it first,\n"
+         "or lose it with '%s now'.\n", command);
 }
 
-static void cmd_bye(void) {
+static void cmd_rst(const char *arg) {
+  print("Restarting OS...\n");
+  warn_about_unsaved(restart(arg && strcmp(arg, "now") == 0), "rst");
+}
+
+static void cmd_bye(const char *arg) {
   print("Shutting down MiniOS... Goodbye.\n");
-  power_off();
+  warn_about_unsaved(power_off(arg && strcmp(arg, "now") == 0), "bye");
 }
 
 static void cmd_disk(void) {
@@ -1217,11 +1224,11 @@ static void cmd_ref(const char *arg) {
   } else if (strcmp(arg, "whoiam") == 0) {
     print("  whoiam -- Current user\n  Example: whoiam\n");
   } else if (strcmp(arg, "rst") == 0) {
-    print("  rst -- Restart OS\n  Example: rst\n");
+    print("  rst [now] -- Restart OS; 'now': even if work is not saved\n  Example: rst\n");
   } else if (strcmp(arg, "exit") == 0) {
     print("  exit -- Close this shell\n  Example: exit\n");
   } else if (strcmp(arg, "bye") == 0) {
-    print("  bye -- Power off\n  Example: bye\n");
+    print("  bye [now] -- Power off; 'now': even if work is not saved\n  Example: bye\n");
   } else if (strcmp(arg, "memo") == 0) {
     print("  memo -- Memory stats\n  Example: memo\n");
   } else if (strcmp(arg, "disk") == 0) {
@@ -1355,8 +1362,8 @@ static int run_line(const char *line) {
   else if (strcmp(cmd, "deld") == 0) cmd_deld(arg);
   else if (strcmp(cmd, "dtree") == 0) cmd_dtree();
   else if (strcmp(cmd, "whoiam") == 0) cmd_whoiam();
-  else if (strcmp(cmd, "rst") == 0) cmd_rst();
-  else if (strcmp(cmd, "bye") == 0) cmd_bye();
+  else if (strcmp(cmd, "rst") == 0) cmd_rst(arg);
+  else if (strcmp(cmd, "bye") == 0) cmd_bye(arg);
   else if (strcmp(cmd, "disk") == 0) cmd_disk();
   else if (strcmp(cmd, "hunt") == 0) cmd_hunt(arg);
   else if (strcmp(cmd, "find") == 0) cmd_find(arg);

@@ -145,7 +145,8 @@ LIB_SRCS := \
     lib/format.c        \
     lib/path.c          \
     lib/font.c          \
-    lib/draw.c
+    lib/draw.c          \
+    lib/menu.c
 
 # Every user/<name>.c except the libraries becomes the program /bin/<name>
 PROGRAMS := $(filter-out lib window image picture trash decimal,$(patsubst user/%.c,%,$(wildcard user/*.c)))

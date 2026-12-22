@@ -136,6 +136,7 @@ static const struct {
     {"Snake", "snake"},
     {"Paint", "paint"},
     {"Settings", "settings"},
+    {"Calc", "calculator"},
 };
 #define LAUNCHERS     ((int)(sizeof(launchers) / sizeof(launchers[0])))
 #define GAP           6

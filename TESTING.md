@@ -132,6 +132,8 @@ Files must still be there after `bye` and another `make run`.
 26. Hold Ctrl while dropping a file: it must be copied. Do it twice and try each answer to "Replace?".
 27. Draw a frame around several icons, then move, copy and delete them together.
 28. Type something in `edit` and close the terminal: it must ask.
-29. Move, copy, rename and delete in Files and on the desktop, then press Ctrl+Z until "Nothing to undo" appears. Everything must be as before.
+29. Move, copy, rename and delete in Files and on the desktop, then press Ctrl+Z until "Nothing to undo" appears. Everything must be as before. Ctrl+Y must do it all again.
 30. Copy a file of 100 MB or more: the progress must show, and "Cancel" must leave no half-copied file.
-31. In VirtualBox: `rst` must restart and `bye` must power off.
+31. In Files, click each heading twice: the order and the small arrow must change.
+32. In a terminal, press Tab after `se`, after `see /b` and on an empty line.
+33. In VirtualBox: `rst` must restart and `bye` must power off.

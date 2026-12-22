@@ -148,7 +148,7 @@ int fs_load(const char *path, void **data);
 
 ### `fs_list`
 ```c
-int fs_list(const char *dir, file_info_t *entries, int max);
+int fs_list(const char *dir, void *entries, uint32_t size, int max);
 ```
 - **Description**: Stores up to `max` entries of a directory, unsorted.
 - **Return**: How many entries there are, which may be more than `max`, or an error.
@@ -170,6 +170,7 @@ int rtc_read(rtc_time_t *out);
 ```
 - **Description**: Reads the current date and time from the CMOS clock, in the time zone of the settings.
 - **Return**: `0` on success, `-1` if no stable reading was possible.
+- `rtc_packed()` returns the same in one number (`PACK_TIME` in [syscall.h](include/syscall.h)), or 0.
 
 ### `power_off`
 ```c
@@ -251,7 +252,7 @@ From [user/lib.h](user/lib.h):
 | `delete_all(path)` | Delete a file, or a directory with everything in it, for good |
 | `free_name(directory, name, path)` | A path that is not in use: "a.txt", "a 2.txt", ... |
 | `trash_put(path)`, `trash_restore(name, path)` | The trash, see [user/trash.h](user/trash.h) |
-| `history_start()`, `history_finish(label)`, `history_undo(message)` | Undo for changes to files, see [user/history.h](user/history.h) |
+| `history_start()`, `history_finish(label)`, `history_undo(message)`, `history_redo(message)` | Undo and redo for changes to files, see [user/history.h](user/history.h) |
 | `open_path(path)` | Open any file with the right program, see [user/open_path.h](user/open_path.h) |
 | `join_arguments(argc, argv, first, path)` | Put a file name with spaces together again |
 | `decimal_add(a, b, out)` and others | Decimal numbers, see [user/decimal.h](user/decimal.h) |

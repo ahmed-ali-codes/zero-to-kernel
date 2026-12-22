@@ -160,7 +160,9 @@ For the old text screen, pick "MiniOS v1.0 (text mode)" in the GRUB menu. The me
 - Drag icons to any place; it is kept after a restart. "Arrange icons" in the menu of the desktop puts them back in order.
 - Rename or delete a file on the desktop with its right-click menu. Drop it on a folder or the trash to move it there.
 - Select several icons by drawing a frame around them, or with Ctrl+click. Drag them together, or delete them with the right-click menu.
-- To undo a move, copy, rename, delete or new folder, press Ctrl+Z in Files, or click the desktop background first and then press Ctrl+Z. It also works from the right-click menus and with `undo` in a terminal. The last 20 changes are kept until you restart.
+- To undo a move, copy, rename, delete or new folder, press Ctrl+Z in Files, or click the desktop background first and then press Ctrl+Z. It also works from the right-click menus and with `undo` in a terminal. The last 20 changes are kept until you restart. Ctrl+Y (or `redo`) does it again.
+- In Files, click "Name", "Modified" or "Size" above the list to sort by it. A second click turns the order around.
+- In a terminal, the Tab key completes commands, programs and names. If several fit, it lists them.
 - Copying something large shows its progress. "Cancel" or Escape stops it; no half-copied file is left.
 - Closing a terminal with unsaved work in `edit` asks first.
 - Hold Ctrl while you drop files to copy them instead. In VirtualBox, use the left Ctrl key: the right one belongs to VirtualBox.
@@ -382,6 +384,7 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `guess` | Guess-the-number game |
 | `bigfile [file] [KB]` | Writes a large file, checks it and shows the speed |
 | `undo` | Takes back the last change made in Files or on the desktop |
+| `redo` | Does again what was undone last |
 | `play [file.wav]` | Plays a WAV file (8 or 16 bits), or a short tune |
 | `volume [0-100]` | Shows or sets the volume |
 | `notepad [file]` | Text editor (window) |

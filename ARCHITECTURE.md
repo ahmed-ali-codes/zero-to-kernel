@@ -165,6 +165,7 @@ Moving and renaming only write a new directory entry and then delete the old one
 - **Loading** ([program.c](kernel/program.c)): programs are ELF files linked at `0x80000000`. The loader checks the file, copies it to new pages and passes the arguments to `main()`. A copy of every program is also built into the kernel, so the shell starts even if the disk is empty or damaged.
 - **System calls** ([syscall.c](kernel/syscall.c), list in [syscall.h](include/syscall.h)): number in `EAX`, arguments in `EBX`, `ECX`, `EDX`, `ESI`, then `int 0x80`. Every address is checked against the program's own pages.
 - **The shell** ([user/shell.c](user/shell.c)) is a program like any other. If it crashes or is killed, the kernel starts a new one in the same terminal.
+- **Tab key** ([user/complete.c](user/complete.c)): names can have spaces, so it first tries everything after the command as one name, then without the first word of that, and so on. Upper and lower case only matter if a name fits exactly.
 
 ---
 
@@ -184,10 +185,10 @@ Moving and renaming only write a new directory entry and then delete the old one
 - **Pictures** ([user/image.c](user/image.c)): reads PNG, JPEG and BMP in the program, not in the kernel, so a damaged file can only crash the viewer. Pictures over 2 million pixels are averaged down while they are read.
 - **Desktop background**: a program scales the picture to the size of the screen, gives the pixels to the kernel and saves them as `/wallpaper.bmp`. At boot, the desktop starts `/bin/wallpaper`, which reads that file again. The kernel never reads picture files.
 - **Trash** ([user/trash.c](user/trash.c)): deleting in Files moves to `/trash`. The file `/trash/.places` holds the old path of each entry and is written before the move, so nothing gets there without one.
-- **Undo** ([user/history.c](user/history.c), [undo.c](kernel/undo.c)): each change is a short text with its steps: what was moved where, and what is new. The kernel only keeps the last 20 of them, so that all windows share one list. A program takes the last one and does the steps backwards. Copies and new folders go to the trash, so undo never deletes anything for good.
+- **Undo** ([user/history.c](user/history.c), [undo.c](kernel/undo.c)): each change is a short text with its steps: what was moved where, and what is new. The kernel only keeps the last 20 of them, so that all windows share one list. A program takes the last one and does the steps backwards. Copies and new folders go to the trash, so undo never deletes anything for good. What undo does is recorded in the same way in a second list, which is all that redo needs. A new change empties that list.
 - **Copying** ([user/lib.c](user/lib.c)): files are copied in pieces of 256 KB. After each piece, the program can show its progress or stop; then the unfinished copy is deleted.
 - **Menus** ([menu.c](lib/menu.c)): the desktop and the programs use the same code. The desktop draws its menu on top of all windows; a program draws one inside its own window.
-- **Files** ([user/files.c](user/files.c)): copying puts the paths into the shared clipboard, so it works between two windows. Moving stops at the first file whose name is taken; nothing is replaced.
+- **Files** ([user/files.c](user/files.c)): copying puts the paths into the shared clipboard, so it works between two windows. Moving stops at the first file whose name is taken; nothing is replaced. The date of a file comes with its size from the filesystem. Programs pass the size of the structure they know, so older programs on a disk still work.
 - **Calculator** ([user/calculator.c](user/calculator.c)): the kernel does not save the floating-point registers, so numbers are arrays of decimal digits ([user/decimal.c](user/decimal.c)).
 - **Paint** ([user/paint.c](user/paint.c)): keeps a second copy of the picture. When the mouse button is released, the pixels that changed are taken from there and stored, so each step can be undone.
 - **Little RAM**: if the desktop would leave less than 2 MB for programs, a single full-screen terminal is used instead.

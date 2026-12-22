@@ -34,8 +34,9 @@ INSTALL = os.path.join(TOOLS, "install_programs.sh")
 CRASHES = ["null", "kernel", "code", "port", "divide", "fpu", "stack"]
 BLUE, GREY, RED = (0x2F, 0x6F, 0xDE), (0x5A, 0x64, 0x72), (0xD6, 0x45, 0x41)
 BUTTONS = {"Terminal": (40, 752), "Files": (120, 752), "Notepad": (190, 752),
-           "Clock": (260, 752), "Snake": (322, 752), "Settings": (396, 752)}
-FIRST_WINDOW = (500, 752)                        # its button in the taskbar
+           "Clock": (260, 752), "Snake": (322, 752),
+           "Paint": (384, 752), "Settings": (458, 752)}
+FIRST_WINDOW = (560, 752)                        # its button in the taskbar
 
 # 64 x 48 pixels, red on the left and blue on the right
 NORMAL_JPEG = base64.b64decode(
@@ -603,23 +604,63 @@ def test_pictures(vm):
     assert top[0] > 200 and bottom[2] > 190, "not turned: %s, %s" % (top, bottom)
     vm.key("right")
     time.sleep(1)                                   # the broken one: only a message
-    assert vm.colors((388, 200)) == [(0x15, 0x19, 0x1F)]
+    assert vm.colors((388, 200), (388, 300)) == [(0x15, 0x19, 0x1F)] * 2
     vm.key("alt-f4")
     vm.wait_for_color((500, 30), BLUE)
     expect(vm.run("pictures nothing.png"), "not found")
 
 
+def test_wallpaper(vm):
+    """Left of the first window and right of it are different halves."""
+    vm.type("wallpaper one.png\n")
+    vm.wait_for_color((15, 400), (10, 200, 30))
+    vm.wait_for_color((900, 400), (250, 240, 20))
+    vm.type("wallpaper broken.jpg\n")
+    vm.wait_for("This picture is damaged")
+
+
+def test_wallpaper_is_kept(vm):
+    boot(vm)
+    vm.wait_for_color((15, 400), (10, 200, 30))
+    vm.run("wallpaper off")
+    vm.wait_for_color((15, 767 - 40), (0x3D, 0x67, 0x79))
+    expect(vm.run("see /wallpaper.bmp"), "not found")
+
+
+def test_paint(vm):
+    """The window starts at (68, 76), the picture at (162, 114)."""
+    boot(vm)
+    vm.click(*BUTTONS["Paint"])
+    vm.wait_for_color((500, 300), (255, 255, 255))
+    vm.key("b")                                     # a box around (300, 250)
+    vm.click(250, 200, to=(350, 300))
+    vm.wait_for_color((250, 250), (0, 0, 0))
+    vm.key("f")
+    vm.click(68 + 6 + 28, 76 + 32 + 256 + 28)       # red
+    vm.click(300, 250)
+    vm.wait_for_color((280, 230), (0xE0, 0x31, 0x31))
+    vm.wait_for_color((500, 300), (255, 255, 255))
+    vm.key("ctrl-z")
+    vm.wait_for_color((280, 230), (255, 255, 255))
+    vm.key("ctrl-y")
+    vm.wait_for_color((280, 230), (0xE0, 0x31, 0x31))
+    vm.key("alt-f4")                                # save the changes? yes
+    vm.type("yart\n")
+    vm.wait_for_color((500, 30), BLUE)              # only the terminal is left
+    expect(vm.run("laf"), "art.bmp")
+
+
 def test_apps(vm):
     vm.run("laf")
     before = vm.run("memo")
-    for name in ("Files", "Notepad", "Clock", "Snake", "Settings"):
+    for name in ("Files", "Notepad", "Clock", "Snake", "Paint", "Settings"):
         vm.click(*BUTTONS[name])
         time.sleep(1)
     vm.click(*FIRST_WINDOW)                              # back to the terminal
     text = vm.run("tasks")
-    for name in ("files", "notepad", "clock", "snake", "settings"):
+    for name in ("files", "notepad", "clock", "snake", "paint", "settings"):
         expect(text, name)
-    for _ in range(5):
+    for _ in range(6):
         vm.key("alt-tab")
         vm.key("alt-f4")
         time.sleep(0.5)
@@ -642,8 +683,8 @@ def test_files_app(vm):
     time.sleep(1)
     vm.key("backspace")                             # up, to /
     # "New folder". Each window opens a bit further down and to the right than the
-    # last one, but the seventh starts at the top again. This is the eighth.
-    vm.click(170, 94)
+    # last one, but the seventh starts at the top again. This is the ninth.
+    vm.click(198, 122)
     vm.type("made here\n")
     time.sleep(0.5)
     vm.key("alt-f4")
@@ -726,7 +767,9 @@ RESIZE_TESTS = [test_resize, test_power_off]
 SETTINGS_TESTS = [test_settings, test_power_off]
 SETTINGS_KEPT_TESTS = [test_settings_are_kept, test_power_off]
 BAD_SETTINGS_TESTS = [test_bad_settings, test_power_off]
-PICTURE_TESTS = [test_pictures, test_power_off]
+PICTURE_TESTS = [test_pictures, test_wallpaper, test_power_off]
+PICTURE_KEPT_TESTS = [test_wallpaper_is_kept, test_power_off]
+PAINT_TESTS = [test_paint, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
 LITTLE_RAM_TESTS = [test_little_ram, test_files, test_power_off]
@@ -831,11 +874,27 @@ def main():
             make_png(path, (10, 200, 30), (250, 240, 20))
             linux("mcopy", "-i", disk, path, "::/root/one.png")
             for name, data in (("three.jpg", NORMAL_JPEG), ("two.jpeg", PROGRESSIVE_JPEG),
-                               ("broken.jpg", NORMAL_JPEG[:300])):
+                               ("broken.jpg", NORMAL_JPEG[:100])):
                 with open(path, "wb") as f:
                     f.write(data)
                 linux("mcopy", "-i", disk, path, "::/root/" + name)
-            return machine("pictures", PICTURE_TESTS, disk=disk)
+            return (machine("pictures", PICTURE_TESTS, disk=disk) and
+                    machine("pictures-kept", PICTURE_KEPT_TESTS, disk=disk))
+
+        def paint():
+            disk = new_disk(workdir, "paint.img", programs)
+            linux("mmd", "-i", disk, "::/root")
+            if not machine("paint", PAINT_TESTS, disk=disk):
+                return False
+            path = os.path.join(workdir, "art.bmp")
+            linux("mcopy", "-n", "-i", disk, "::/root/art.bmp", path)
+            with open(path, "rb") as f:
+                data = f.read()
+            # 640 x 400 pixels, rows from bottom to top; (138, 136) is in the box
+            assert len(data) == 54 + 640 * 400 * 3, len(data)
+            at = 54 + ((399 - 136) * 640 + 138) * 3
+            assert data[at:at + 3] == b"\x31\x31\xE0", data[at:at + 3]
+            return True
 
         def text_mode():
             return machine("text", TEXT_TESTS, kernel=kernel)
@@ -843,7 +902,7 @@ def main():
         def little_ram():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
-        groups = [desktop, resize, copy, sound, settings, pictures, files, ram, run_programs, tasks,
+        groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
                   no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))

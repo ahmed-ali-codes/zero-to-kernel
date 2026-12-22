@@ -1295,6 +1295,28 @@ def test_undo(vm):
     expect(vm.run("see /from/a.txt"), "new text")
     expect(vm.run("undo"), "Nothing to undo")
 
+    # All of it again: move, copy, rename, delete, and the file from the desktop
+    for wanted in ("a.txt: moved to /to", "b.txt: copied to /to", "b.txt: renamed to c",
+                   "c: moved to the trash", "one.txt: moved to the trash"):
+        expect(vm.run("redo"), "Redone: " + wanted)
+    expect(vm.run("redo"), "Nothing to redo")
+    expect(vm.run("see /to/a.txt"), "new text")
+    expect(vm.run("look /to/b.txt"), "Found")
+    expect(vm.run("look /from/c"), "Not found")
+    text = vm.run("see /trash/.places")
+    assert re.findall(r"/(from/\S+|desktop/\S+)", text) == ["from/c", "desktop/one.txt"], text
+    vm.click(800, 600)
+    undo()
+    vm.wait_for_color((icon[0] - 8, icon[1] - 10), (0xFB, 0xFB, 0xF8))
+    vm.key("ctrl-y")                                # on the desktop
+    vm.wait_for_color((icon[0] - 8, icon[1] - 10), vm.colors((icon[0] - 60, icon[1] - 10))[0])
+    undo()
+    vm.type("\n")
+    vm.click(*icon, to=cell(0, 4))                  # a new change: nothing to redo now
+    time.sleep(1)
+    vm.type("\n")
+    expect(vm.run("redo"), "Nothing to redo")
+
 
 def test_copy_progress(vm):
     """On a slow disk: cancel one copy, and let one finish."""

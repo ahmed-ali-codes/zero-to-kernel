@@ -145,4 +145,5 @@ Files must still be there after `bye` and another `make run`.
 39. Press Print Screen, also with the Start menu open. Open the picture from its icon.
 40. In a terminal, press Ctrl+R and type a part of an old command. Try Ctrl+R again, Enter and Escape.
 41. In Notepad, press Ctrl+G and go to a line. Hide the line numbers with Ctrl+L.
-42. In VirtualBox: `rst` must restart and `bye` must power off.
+42. Type a long line in Notepad and change the width of the window: words must stay whole.
+43. In VirtualBox: `rst` must restart and `bye` must power off.

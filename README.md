@@ -46,7 +46,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
 | Files | Copy, move, rename and delete, also whole folders and several items at once; drag items into folders, to other windows and to the desktop; search by name; sort by name, date or size; properties with the size of whole folders; right-click menu; deleted files can be restored from the trash |
 | Calculator | Decimal numbers with 12 digits, percent, `*` and `/` before `+` and `-` |
-| Notepad | Line numbers, find and replace, undo and redo, copy and paste |
+| Notepad | Word wrap, line numbers, find and replace, undo and redo, copy and paste |
 | Screenshots | Print Screen saves a picture of the screen on the desktop |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |

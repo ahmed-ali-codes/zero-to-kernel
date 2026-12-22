@@ -156,6 +156,10 @@
                                                             was large enough.
                                                             Returns the length    */
 
+#define SYS_SCREENSHOT    52   /* (pixels, width, height)   copy what is on the screen,
+                                                            without the mouse pointer;
+                                                            size as in SYS_SCREEN */
+
 /* Kinds of changes */
 #define CHANGE_NEW     0        /* nothing can be redone after it */
 #define CHANGE_UNDONE  1        /* the way back from an undo: this is for redo */

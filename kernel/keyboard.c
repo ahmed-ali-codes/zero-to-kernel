@@ -66,6 +66,8 @@ static const char scancode_map_upper[128] = {
 #define SCANCODE_F2           0x3C
 #define SCANCODE_START_LEFT   0x5B      /* the Windows keys, after 0xE0 */
 #define SCANCODE_START_RIGHT  0x5C
+#define SCANCODE_PRINT        0x37      /* Print Screen, after 0xE0 */
+#define SCANCODE_ALT_PRINT    0x54      /* the same key while Alt is held */
 
 /* Caps Lock */
 #define SCANCODE_CAPSLOCK     0x3A
@@ -77,6 +79,7 @@ static const char scancode_map_upper[128] = {
 static int shift_held   = 0;
 static int ctrl_held    = 0;
 static int alt_held     = 0;
+static int print_held   = 0;
 static int capslock_on  = 0;
 static int numlock_on   = 0;
 
@@ -128,6 +131,14 @@ static void keyboard_irq_handler(registers_t *regs) {
     }
     if (scancode == SCANCODE_NUMLOCK) {
         numlock_on = !numlock_on;
+        return;
+    }
+
+    /* Print Screen repeats while it is held, but one picture is enough */
+    if ((is_e0 && (scancode & 0x7F) == SCANCODE_PRINT) || (scancode & 0x7F) == SCANCODE_ALT_PRINT) {
+        int down = !(scancode & 0x80);
+        if (down && !print_held && desktop_is_on()) desktop_key(KEY_PRINT, 0);
+        print_held = down;
         return;
     }
 

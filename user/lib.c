@@ -158,6 +158,10 @@ int read_line(char *buffer, size_t size) {
 
 int get_screen(screen_info_t *screen) { return CALL(SYS_SCREEN, screen, 0, 0, 0); }
 
+int copy_screen(uint32_t *pixels, int width, int height) {
+    return CALL(SYS_SCREENSHOT, pixels, width, height, 0);
+}
+
 int show_wallpaper(const uint32_t *pixels, int width, int height) {
     return CALL(SYS_WALLPAPER, pixels, width, height, 0);
 }

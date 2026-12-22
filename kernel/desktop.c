@@ -459,7 +459,8 @@ static rect_t frame(void) {
     return rect(x, y, mouse_x + frame_x - 2 * x + 1, mouse_y + frame_y - 2 * y + 1);
 }
 
-static void draw_part(rect_t area) {
+/* Everything but the pointer */
+static void compose(rect_t area) {
     screen.clip = area;
 
     /* Nothing behind a window that covers the whole area can be seen */
@@ -480,9 +481,23 @@ static void draw_part(rect_t area) {
     }
     menu_draw(&screen, &menu);
     draw_label();
+}
+
+static void draw_part(rect_t area) {
+    compose(area);
     draw_pointer();
     screen.clip = rect(0, 0, screen.width, screen.height);
     gfx_show(&screen, area, 0, 0);
+}
+
+/* The program that asks for it runs now, so the desktop is not drawing */
+int desktop_screenshot(uint32_t *pixels) {
+    rect_t all = rect(0, 0, screen.width, screen.height);
+    if (!running) return ERR_NO_GRAPHICS;
+    compose(all);
+    memcpy(pixels, screen.pixels, (size_t)(screen.width * screen.height) * sizeof(uint32_t));
+    desktop_redraw(all);                     /* with the pointer */
+    return 0;
 }
 
 static void draw_changes(void) {
@@ -1063,6 +1078,10 @@ static void select_text(const window_t *w, int start) {
 }
 
 static void handle_key(char key, int modifiers) {
+    if (key == KEY_PRINT) {                    /* an open menu stays, to be in the picture */
+        launch("screenshot");
+        return;
+    }
     if (menu.open && !(modifiers & MOD_ALT)) {
         desktop_redraw(menu_area(&menu));
         if (key == KEY_START) menu.open = 0;

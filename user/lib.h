@@ -119,6 +119,7 @@ int      change_settings(const settings_t *settings, int save);
 void     zone_text(char *text, int zone);         /* e.g. "UTC+5:30", for a time_zone.
                                                     Needs up to 10 characters */
 int      get_screen(screen_info_t *screen);
+int      copy_screen(uint32_t *pixels, int width, int height);   /* without the pointer */
 int      show_wallpaper(const uint32_t *pixels, int width, int height);   /* see picture.h */
 void     notice(const char *text);                /* above the taskbar for a few seconds */
 int      power_off(int anyway);                    /* return only if there is unsaved work */

@@ -239,6 +239,15 @@ static int sys_screen(uint32_t info) {
     return desktop_screen((screen_info_t *)info);
 }
 
+static int sys_screenshot(uint32_t pixels, int width, int height) {
+    screen_info_t info;
+    int result = desktop_screen(&info);
+    if (result < 0) return result;
+    if (width != info.width || height != info.height ||
+        !writable(pixels, (uint32_t)(width * height) * sizeof(uint32_t))) return ERR_FAILED;
+    return desktop_screenshot((uint32_t *)pixels);
+}
+
 static int sys_wallpaper(uint32_t pixels, int width, int height) {
     screen_info_t info;
     int result = desktop_screen(&info);
@@ -374,6 +383,7 @@ static int system_call(const registers_t *r) {
             return settings_change(&wanted, r->ecx != 0);
         }
         case SYS_SCREEN:       return sys_screen(r->ebx);
+        case SYS_SCREENSHOT:   return sys_screenshot(r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_WALLPAPER:    return sys_wallpaper(r->ebx, (int)r->ecx, (int)r->edx);
         case SYS_TERMINAL:     return sys_terminal(r->ebx);
 

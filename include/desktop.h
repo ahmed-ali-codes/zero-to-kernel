@@ -41,6 +41,9 @@ int  desktop_open_terminal(const char *command);
 /* The size of the screen. Returns 0, or an error without a desktop. */
 int  desktop_screen(screen_info_t *info);
 
+/* Copy the screen without the mouse pointer. Returns 0, or an error without a desktop. */
+int  desktop_screenshot(uint32_t *pixels);
+
 /* Show these pixels behind the windows; there have to be as many as on the
  * screen. 0 = the colours from the settings. Returns 0 or an error. */
 int  desktop_wallpaper(const uint32_t *pixels);

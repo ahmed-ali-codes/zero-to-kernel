@@ -1,7 +1,7 @@
 # MiniOS
 
 A small x86 operating system with a desktop, built from scratch in C99 and x86 Assembly.
-Boots via GRUB 2 and runs in a virtual machine (QEMU).
+Boots via GRUB 2 and runs in a virtual machine (QEMU or VirtualBox).
 
 **Author**: Ahmed Ali  
 **Stack**: C99 + x86 Assembly (NASM) · GRUB 2 · QEMU  
@@ -9,7 +9,11 @@ Boots via GRUB 2 and runs in a virtual machine (QEMU).
 
 ---
 
-![The desktop with a terminal, the file manager, Notepad and Snake](docs/desktop.png)
+![The desktop with a terminal, the file manager, the calculator, the clock and the Start menu](docs/desktop.png)
+
+| Replacing text in Notepad, properties of a folder | A picture drawn in Paint |
+|---|---|
+| ![Notepad replaces a word; a window shows the size of a folder](docs/notepad.png) | ![A house, a tree and the sun in Paint](docs/paint.png) |
 
 Text mode:
 
@@ -40,8 +44,9 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Apps | Terminal, Files, Notepad, Clock, Snake, Paint, Settings, Calculator, Pictures |
 | Settings | Volume, time zone, desktop and window colours; kept after a restart |
 | Pictures | PNG, JPEG and BMP, with zoom; any of them can be the desktop background |
-| Files | Copy, move, rename and delete, also whole folders and several items at once; drag items into folders, to other windows and to the desktop; search by name; right-click menu; deleted files can be restored from the trash |
+| Files | Copy, move, rename and delete, also whole folders and several items at once; drag items into folders, to other windows and to the desktop; search by name; sort by name, date or size; properties with the size of whole folders; right-click menu; deleted files can be restored from the trash |
 | Calculator | Decimal numbers with 12 digits, percent, `*` and `/` before `+` and `-` |
+| Notepad | Find and replace, undo and redo, copy and paste |
 | Paint | Pencil, lines, boxes, ovals, fill, undo and redo; saves BMP files |
 | Clipboard | Copy and paste text between terminals and Notepad |
 | Sound | AC'97 sound card, several programs at a time; plays WAV files |
@@ -54,7 +59,7 @@ For in-depth explanations of the system design, APIs, code standards, and testin
 | Interrupts | 32 CPU exceptions, 16 hardware IRQs (8259A remapped to 32-47), `int 0x80` |
 | Keyboard | IRQ1, PS/2 scancode set 1, US QWERTY, Shift/CapsLock, Ctrl, Alt+Tab, Alt+F4, Numpad |
 | Mouse | IRQ12, PS/2 IntelliMouse, movement, left button, scroll wheel |
-| Shell | 40+ commands (calculator, passgen, todo manager, notes). A normal program: if it crashes, only its terminal starts a new one |
+| Shell | 40+ commands (calculator, passgen, todo manager, notes), Tab completion, history that is kept after a restart. A normal program: if it crashes, only its terminal starts a new one |
 | Text Editor | Fullscreen editor (`MiniEdit`) with arrow-key cursor movement; ESC saves |
 
 Known limits: paths up to 63 characters, no network, one user, one screen size, no sound recording.
@@ -394,6 +399,8 @@ Type a program's name to run it, `run` to list all, and Ctrl+C to stop one. Add 
 | `spin` | Never ends; shows that multitasking works |
 | `files` | File manager (window) |
 | `clock` | Clock and date (window) |
+| `calculator` | Calculator (window) |
+| `info [path]` | Properties of a file or folder (window); the path starts with `/` |
 | `settings` | Volume, time zone and colours (window) |
 | `pictures [file]` | Shows PNG, JPEG and BMP pictures (window) |
 | `paint [file]` | Draws pictures (window) |

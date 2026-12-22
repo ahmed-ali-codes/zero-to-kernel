@@ -828,7 +828,7 @@ def test_selection(vm):
     time.sleep(0.3)
 
     def row(index):
-        return x + 250, y + 70 + 20 * index         # the directory "box" is row 0
+        return x + 250, y + 90 + 20 * index         # the directory "box" is row 0
 
     def keys(*names):
         for name in names:
@@ -839,8 +839,8 @@ def test_selection(vm):
     vm.click(*row(1))
     keys("shift-down", "shift-down")
     vm.click_with("ctrl", *row(2))
-    vm.wait_for_color((x + 400, row(2)[1]), (0xF5, 0xF6, 0xF8))
-    vm.wait_for_color((x + 400, row(3)[1]), BLUE)
+    vm.wait_for_color((x + 460, row(2)[1]), (0xF5, 0xF6, 0xF8))
+    vm.wait_for_color((x + 460, row(3)[1]), BLUE)
     keys("ctrl-x")
     vm.click(*row(0))
     keys("ret", "ctrl-v")
@@ -902,8 +902,8 @@ def test_right_click(vm):
     vm.click(x + 220, y + 200 + 4 + 22 + 11)        # "New folder"
     vm.type("clicked\n")
     time.sleep(0.3)
-    vm.right_click(x + 200, y + 90)                 # on /clicked, after /bin
-    vm.click(x + 220, y + 90 + 4 + 4 * 22 + 11)     # "Delete"
+    vm.right_click(x + 200, y + 110)                # on /clicked, after /bin
+    vm.click(x + 220, y + 110 + 4 + 4 * 22 + 11)     # "Delete"
     time.sleep(0.5)
     vm.key("alt-f4")
     vm.wait_for_color((300, 36), BLUE)
@@ -926,7 +926,7 @@ def test_dragging(vm):
     time.sleep(0.3)
 
     def row(index):
-        return x + 250, y + 70 + 20 * index         # the directory "box" is row 0
+        return x + 250, y + 90 + 20 * index         # the directory "box" is row 0
 
     def drag(start, end):
         vm.click(*start, to=end)
@@ -1105,7 +1105,7 @@ def test_icon_places_are_kept(vm):
 
 
 def open_two_folders(vm):
-    """/from below /to. The first file of /from is at (300, 546)."""
+    """/from below /to. The first file of /from is at (300, 566)."""
     vm.type("files /from &\n")
     vm.wait_for_color((500, 36), GREY)
     time.sleep(0.5)
@@ -1128,7 +1128,7 @@ def test_drag_between_windows(vm):
         time.sleep(0.8)
 
     def row(index):                                 # in /from
-        return 300, 476 + 70 + 20 * index
+        return 300, 476 + 90 + 20 * index
 
     drag(row(0), (300, 300))                        # a.txt
     vm.move(*row(0))
@@ -1160,7 +1160,7 @@ def test_copy_and_replace(vm):
         vm.type(command + "\n")
         time.sleep(0.4)
     open_two_folders(vm)
-    file, window, desktop = (300, 546), (300, 300), cell(1, 4)
+    file, window, desktop = (300, 566), (300, 300), cell(1, 4)
     paper = (desktop[0] - 8, desktop[1] - 10)
     empty = vm.colors(paper)[0]
 
@@ -1259,7 +1259,7 @@ def test_undo(vm):
         vm.type(command + "\n")
         time.sleep(0.4)
     open_two_folders(vm)
-    file = (300, 546)
+    file = (300, 566)
     vm.click(*file, to=(300, 300))                  # move a.txt
     time.sleep(0.8)
     vm.copy_with_ctrl(file, (300, 300))             # copy b.txt

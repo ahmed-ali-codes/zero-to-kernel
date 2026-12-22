@@ -6,6 +6,8 @@
  * open_path.h. Dragging moves to a directory, a level up, to the trash, to another
  * window or to the desktop. The kernel tells the window below the pointer.
  *
+ * A click on a heading sorts by it, and another one turns the order around.
+ *
  * Several entries can be marked: with Ctrl or Shift and a click, with Shift and
  * the arrow keys, or all with Ctrl+A. Most actions work on all of them.
  *
@@ -32,9 +34,10 @@
 #define HEIGHT      window.surface.height
 #define TOOLBAR     36
 #define PATH_LINE   24
+#define HEADINGS    20
 #define ROW         20
 #define STATUS      26
-#define LIST_TOP    (TOOLBAR + PATH_LINE)
+#define LIST_TOP    (TOOLBAR + PATH_LINE + HEADINGS)
 #define ROWS        ((HEIGHT - LIST_TOP - STATUS) / ROW)
 #define DOUBLE_MS   450
 #define REFRESH_MS  2000
@@ -47,6 +50,7 @@
 #define BACKGROUND  0xF5F6F8
 #define STRIPE      0xE9ECF0
 #define BAR         0x2A333F
+#define HEADING     0xE1E5EA
 #define TEXT        0x1C232B
 #define FAINT       0x6B7480
 #define SELECTED    0x2F6FDE
@@ -65,6 +69,9 @@ static char         message[HISTORY_MESSAGE] = "";
 static int          trash_error = 0;          /* why it has to be deleted for good */
 static char         looking_for[PATH_MAX] = "";   /* the list shows results if not empty */
 static menu_t       menu;
+
+static enum { BY_NAME, BY_DATE, BY_SIZE } sort_by = BY_NAME;
+static int          sort_down = 0;            /* Z to A, newest first or largest first */
 
 static int          held_row = -1;            /* the mouse button went down here */
 static int          held_x, held_y;
@@ -162,6 +169,15 @@ static int entry_path(int index, char *path) {
     return path_resolve(directory, entries[index].name, path) < 0 ? ERR_PATH_TOO_LONG : 0;
 }
 
+/* The heading of a column; it goes to the next one */
+static rect_t heading(int column) {
+    int size_x = WIDTH - 12 - 16 * FONT_WIDTH - 12, date_x = size_x - 16 * FONT_WIDTH - 16;
+    int y = LIST_TOP - HEADINGS;
+    if (column == BY_NAME) return rect(0, y, date_x, HEADINGS);
+    if (column == BY_DATE) return rect(date_x, y, size_x - date_x, HEADINGS);
+    return rect(size_x, y, WIDTH - size_x, HEADINGS);
+}
+
 /* Without the directory, also for results of a search */
 static const char *entry_name(int index) {
     const char *slash = strrchr(entries[index].name, '/');
@@ -206,6 +222,43 @@ static int drop_button(void) {
 /* --------------------------------------------------------------------------
  * Drawing
  * -------------------------------------------------------------------------- */
+static void add_number(char *text, uint32_t number, const char *after) {
+    char digits[12];
+    itoa((int)number, digits, 10);
+    if (number < 10) strcat(text, "0");
+    strcat(text, digits);
+    strcat(text, after);
+}
+
+static void draw_date(const surface_t *s, int x, int y, uint32_t time, uint32_t color) {
+    char text[24] = "";
+    if (!time) return;
+    add_number(text, PACKED_YEAR(time), "-");
+    add_number(text, PACKED_MONTH(time), "-");
+    add_number(text, PACKED_DAY(time), " ");
+    add_number(text, PACKED_HOUR(time), ":");
+    add_number(text, PACKED_MINUTE(time), "");
+    draw_text(s, x, y, text, color);
+}
+
+static void draw_headings(const surface_t *s) {
+    static const char *const names[] = {"Name", "Modified", "Size"};
+    for (int i = BY_NAME; i <= BY_SIZE; i++) {
+        rect_t r = heading(i);
+        int width = (int)strlen(names[i]) * FONT_WIDTH;
+        int x = i == BY_NAME ? 32 : i == BY_DATE ? r.x + 8 : WIDTH - 12 - width;
+        draw_rect(s, r, HEADING);
+        draw_rect(s, rect(r.x, r.y + 3, 1, HEADINGS - 6), PAPER);
+        draw_text(s, x, r.y + 2, names[i], TEXT);
+        if (i != (int)sort_by) continue;
+        /* A triangle: up for A to Z, oldest or smallest first */
+        x += i == BY_SIZE ? -14 : width + 6;
+        for (int k = 0; k < 4; k++) {
+            draw_rect(s, rect(x + 3 - k, r.y + 8 + (sort_down ? 3 - k : k), 2 * k + 1, 1), TEXT);
+        }
+    }
+}
+
 static void draw_entry(const surface_t *s, int index, int y) {
     const file_info_t *e = &entries[index];
     int on = marked[index];
@@ -219,6 +272,11 @@ static void draw_entry(const surface_t *s, int index, int y) {
         for (int i = 0; i < 3; i++) draw_rect(s, rect(14, y + 6 + i * 3, 6, 1), 0xFFFFFF);
     }
     draw_text(s, 32, y + 2, e->name, on ? 0xFFFFFF : TEXT);
+    /* A long name is more important than the date */
+    int date_x = heading(BY_DATE).x + 8;
+    if (32 + (int)strlen(e->name) * FONT_WIDTH < date_x) {
+        draw_date(s, date_x, y + 2, e->modified, on ? 0xFFFFFF : FAINT);
+    }
     if (!e->is_dir) {
         char size[24];
         itoa(e->size, size, 10);
@@ -264,6 +322,7 @@ static void draw(void) {
         draw_button(s, button(*b), labels[*b], *b == drop_button());
     }
     draw_path_line(s);
+    draw_headings(s);
 
     for (int i = 0; i < ROWS && first + i < count; i++) draw_entry(s, first + i, LIST_TOP + i * ROW);
     if (count == 0) draw_text(s, 32, LIST_TOP + 8, looking_for[0] ? "Nothing found" : "(empty)", FAINT);
@@ -340,6 +399,54 @@ static void keep_in_view(void) {
     if (first < 0) first = 0;
 }
 
+/* Upper and lower case are the same, unless there is no other difference */
+static int compare_names(const char *a, const char *b) {
+    const char *p = a, *q = b;
+    for (;; p++, q++) {
+        int x = *p >= 'A' && *p <= 'Z' ? *p + 32 : *p;
+        int y = *q >= 'A' && *q <= 'Z' ? *q + 32 : *q;
+        if (x != y) return x - y;
+        if (!x) return strcmp(a, b);
+    }
+}
+
+/* Directories come first, but not among the results of a search */
+static int compare(const file_info_t *a, const file_info_t *b) {
+    if (!looking_for[0] && !a->is_dir != !b->is_dir) return a->is_dir ? -1 : 1;
+    int result = 0;
+    if (sort_by == BY_DATE) result = (a->modified > b->modified) - (a->modified < b->modified);
+    if (sort_by == BY_SIZE) result = (a->size > b->size) - (a->size < b->size);
+    if (sort_by == BY_NAME) result = compare_names(a->name, b->name);
+    if (result == 0) return compare_names(a->name, b->name);
+    return sort_down ? -result : result;
+}
+
+static void sort_entries(void) {
+    for (int i = 1; i < count; i++) {
+        file_info_t moving = entries[i];
+        char mark = marked[i];
+        int  k = i;
+        for (; k > 0 && compare(&entries[k - 1], &moving) > 0; k--) {
+            entries[k] = entries[k - 1];
+            marked[k]  = marked[k - 1];
+        }
+        entries[k] = moving;
+        marked[k]  = mark;
+    }
+}
+
+static void press_heading(int column) {
+    char name[PATH_MAX] = "";
+    if (selected >= 0) strcpy(name, entries[selected].name);
+    sort_down = (int)sort_by == column ? !sort_down : column != BY_NAME;
+    sort_by   = column;
+    sort_entries();
+    for (int i = 0; i < count; i++) {
+        if (strcmp(entries[i].name, name) == 0) selected = anchor = i;
+    }
+    keep_in_view();
+}
+
 /* Read the list again. The entry called `name` gets selected; without a name, all
  * that were marked stay so. */
 static void load(const char *name) {
@@ -372,14 +479,8 @@ static void load(const char *name) {
         for (; i < count; i++) entries[i] = entries[i + 1];
     }
 
-    /* Directories first; both parts are already sorted by name */
-    for (int i = 0, directories = 0; !looking_for[0] && i < count; i++) {
-        if (!entries[i].is_dir) continue;
-        file_info_t moving = entries[i];
-        for (int k = i; k > directories; k--) entries[k] = entries[k - 1];
-        entries[directories++] = moving;
-    }
-
+    if (count) memset(marked, 0, (size_t)count);
+    sort_entries();
     for (int i = 0; i < count; i++) {
         int is_wanted = strcmp(entries[i].name, wanted) == 0;
         if (is_wanted) selected = i;
@@ -858,6 +959,9 @@ static void click(int x, int y, int modifiers) {
     if (y < LIST_TOP) {
         last_row = -1;
         if (rect_has(search_box(), x, y)) act(SEARCH);
+        for (int i = BY_NAME; i <= BY_SIZE; i++) {
+            if (rect_has(heading(i), x, y)) press_heading(i);
+        }
         for (const signed char *b = actions(); *b >= 0; b++) {
             if (!rect_has(button(*b), x, y)) continue;
             act(*b);
@@ -927,7 +1031,7 @@ static void drop(int x, int y, int copy) {
         path_split(directory, target);
     } else if (action == GO_TO_TRASH) {
         strcpy(target, TRASH);
-    } else if (y >= LIST_TOP && !looking_for[0]) {
+    } else if (y >= LIST_TOP - HEADINGS && !looking_for[0]) {
         strcpy(target, directory);
     } else {
         return;

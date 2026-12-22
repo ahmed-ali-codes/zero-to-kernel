@@ -152,7 +152,7 @@ LIB_SRCS := \
     lib/menu.c
 
 # Every user/<name>.c except the libraries becomes the program /bin/<name>
-PROGRAMS := $(filter-out lib window image picture trash decimal open_path dropped history complete,$(patsubst user/%.c,%,$(wildcard user/*.c)))
+PROGRAMS := $(filter-out lib window image picture trash decimal open_path dropped history complete properties,$(patsubst user/%.c,%,$(wildcard user/*.c)))
 
 # --------------------------------------------------------------------------
 # Object files
@@ -167,7 +167,7 @@ USER_LIB  := $(BUILD_DIR)/user/crt0.o $(BUILD_DIR)/user/lib.o $(BUILD_DIR)/user/
              $(BUILD_DIR)/user/trash.o $(BUILD_DIR)/user/decimal.o \
              $(BUILD_DIR)/user/open_path.o $(BUILD_DIR)/user/dropped.o \
              $(BUILD_DIR)/user/history.o \
-             $(BUILD_DIR)/user/complete.o $(LIB_OBJS)
+             $(BUILD_DIR)/user/complete.o $(BUILD_DIR)/user/properties.o $(LIB_OBJS)
 USER_BINS := $(PROGRAMS:%=$(BUILD_DIR)/bin/%)
 
 KERNEL_ELF := $(BUILD_DIR)/kernel.elf

@@ -17,6 +17,8 @@
  * Ctrl+F searches for names. The entries of the list are then called by their
  * whole path; path_resolve() makes that no different from a plain name.
  *
+ * Ctrl+I shows the properties of what is marked, see properties.h.
+ *
  * Ctrl+Z takes back the last change, also one of another window, and Ctrl+Y does it
  * again, see history.h.
  *
@@ -27,6 +29,7 @@
 #include "dropped.h"
 #include "history.h"
 #include "open_path.h"
+#include "properties.h"
 #include "trash.h"
 #include "window.h"
 
@@ -81,8 +84,10 @@ static int          our_drag = 0;             /* they are the marked ones */
 static uint32_t     drag_time = 0;            /* when we started that */
 
 static enum { BROWSING, NAMING, RENAMING, SEARCHING, DELETING, EMPTYING, REPLACING,
-              COPYING } mode = BROWSING;
+              COPYING, SHOWING } mode = BROWSING;
 static char         new_name[PATH_MAX];
+
+static properties_t properties;               /* while SHOWING */
 
 static transfer_t   transfer;                 /* files that come from somewhere else */
 static int          transfer_at;              /* first marked row before it */
@@ -96,23 +101,25 @@ static int          close_later = 0;          /* closed while files were copied 
 #define CUT       "cut:"
 
 enum { UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING, PASTE, RENAME, GO_TO_TRASH,
-       RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, UNDO, REDO, ACTIONS };
+       RESTORE, EMPTY, BACK, SHOW, SEARCH, SELECT_ALL, UNDO, REDO, PROPERTIES, ACTIONS };
 static const char *const labels[ACTIONS] = {"Up", "New folder", "Delete", "Open",
                                             "Copy", "Cut", "Paste", "Rename", "Trash",
                                             "Restore", "Empty trash", "Back",
                                             "Show in folder", "Search", "Select all", "Undo",
-                                            "Redo"};
+                                            "Redo", "Properties"};
 
 /* What can be done in the current directory: first the buttons from left to right,
  * then what is only in menus or has a key. -1 ends each part. */
 static const signed char normal_actions[] = {UP, NEW_FOLDER, DELETE, OPEN, COPY, CUTTING,
                                              PASTE, RENAME, GO_TO_TRASH, -1,
-                                             SEARCH, SELECT_ALL, UNDO, REDO, -1};
+                                             SEARCH, SELECT_ALL, UNDO, REDO, PROPERTIES, -1};
 static const signed char trash_actions[]  = {UP, RESTORE, DELETE, OPEN, COPY, EMPTY, -1,
-                                             SELECT_ALL, UNDO, REDO, -1};
-static const signed char inside_actions[] = {UP, DELETE, OPEN, COPY, -1, SELECT_ALL, UNDO, REDO, -1};
+                                             SELECT_ALL, UNDO, REDO, PROPERTIES, -1};
+static const signed char inside_actions[] = {UP, DELETE, OPEN, COPY, -1,
+                                             SELECT_ALL, UNDO, REDO, PROPERTIES, -1};
 static const signed char result_actions[] = {BACK, DELETE, OPEN, COPY, CUTTING, RENAME,
-                                             SHOW, -1, SEARCH, SELECT_ALL, UNDO, REDO, -1};
+                                             SHOW, -1, SEARCH, SELECT_ALL, UNDO, REDO,
+                                             PROPERTIES, -1};
 
 static const signed char *actions(void) {
     if (looking_for[0]) return result_actions;
@@ -222,22 +229,10 @@ static int drop_button(void) {
 /* --------------------------------------------------------------------------
  * Drawing
  * -------------------------------------------------------------------------- */
-static void add_number(char *text, uint32_t number, const char *after) {
-    char digits[12];
-    itoa((int)number, digits, 10);
-    if (number < 10) strcat(text, "0");
-    strcat(text, digits);
-    strcat(text, after);
-}
-
 static void draw_date(const surface_t *s, int x, int y, uint32_t time, uint32_t color) {
     char text[24] = "";
     if (!time) return;
-    add_number(text, PACKED_YEAR(time), "-");
-    add_number(text, PACKED_MONTH(time), "-");
-    add_number(text, PACKED_DAY(time), " ");
-    add_number(text, PACKED_HOUR(time), ":");
-    add_number(text, PACKED_MINUTE(time), "");
+    add_date(text, time);
     draw_text(s, x, y, text, color);
 }
 
@@ -370,7 +365,7 @@ static void draw(void) {
         if (looking_for[0] && count == FIND_MAX) strcat(text, ", there may be more");
         if (count > ROWS) strcat(text, "  (scroll for more)");
     }
-    draw_rect(s, status, mode == BROWSING || mode == COPYING ? BAR : 0x8A3B12);
+    draw_rect(s, status, mode == BROWSING || mode == COPYING || mode == SHOWING ? BAR : 0x8A3B12);
     draw_text(s, 10, status.y + 5, text, 0xFFFFFF);
     if (mode == COPYING) {
         rect_t bar = rect(130, status.y + 7, WIDTH - 130 - 92, STATUS - 14);
@@ -379,6 +374,7 @@ static void draw(void) {
         draw_rect(s, bar, SELECTED);
         draw_button(s, cancel_button(), "Cancel", 0);
     }
+    if (mode == SHOWING) properties_draw(s, &properties);
     menu_draw(s, &menu);
     window_show(&window);
 }
@@ -818,6 +814,41 @@ static void go_back(int redo) {
     strcpy(message, result);
 }
 
+/* Called for each directory that is counted. Returns 1 to stop. */
+static int show_counting(void) {
+    static uint32_t last = 0;
+    event_t e;
+    while (next_event(&e, 0) > 0) {
+        if (e.type == EVENT_CLOSE) close_later = 1;
+        if (e.type == EVENT_CLOSE || (e.type == EVENT_KEY && e.key == KEY_ESC)) return 1;
+        if (e.type == EVENT_RESIZE) {
+            window_resized(&window, &e);
+            keep_in_view();
+        }
+    }
+    if (uptime_ms() - last < 100) return 0;
+    last = uptime_ms();
+    draw();
+    return 0;
+}
+
+/* Of the marked entries, or of the current directory if there are none */
+static void show_properties(void) {
+    char path[PATH_MAX];
+    int  number = count_marked();
+    properties_start(&properties, number > 1 ? number : 1);
+    mode = SHOWING;
+    for (int i = 0; i < count && !properties.result; i++) {
+        if (!marked[i]) continue;
+        int result = entry_path(i, path);
+        if (result < 0) properties.result = result;
+        else properties_add(&properties, path, show_counting);
+    }
+    if (!number) properties_add(&properties, directory, show_counting);
+    properties.counting = 0;
+    if (properties.result == ERR_STOPPED) mode = BROWSING;
+}
+
 static void ask_name(int new_mode, const char *start) {
     mode = new_mode;
     strcpy(new_name, start);
@@ -842,6 +873,7 @@ static void act(int action) {
         case UNDO:       go_back(0);                              break;
         case REDO:       go_back(1);                              break;
         case SELECT_ALL: mark_range(0, count - 1);                break;
+        case PROPERTIES: show_properties();                       break;
         case RENAME:
             if (selected < 0) break;
             select_only(selected);
@@ -949,6 +981,7 @@ static void press_ctrl(int key) {
     if (key == 'f') act(SEARCH);
     if (key == 'z') act(UNDO);
     if (key == 'y') act(REDO);
+    if (key == 'i') act(PROPERTIES);
 }
 
 static void click(int x, int y, int modifiers) {
@@ -1046,9 +1079,10 @@ static void drop(int x, int y, int copy) {
 }
 
 static void right_click(int x, int y) {
-    static const signed char on_entry[] = {OPEN, SHOW, RESTORE, COPY, CUTTING, RENAME, DELETE, -1};
+    static const signed char on_entry[] = {OPEN, SHOW, RESTORE, COPY, CUTTING, RENAME, DELETE,
+                                           PROPERTIES, -1};
     static const signed char on_nothing[] = {PASTE, NEW_FOLDER, SELECT_ALL, SEARCH, GO_TO_TRASH,
-                                             EMPTY, BACK, UNDO, REDO, -1};
+                                             EMPTY, BACK, UNDO, REDO, PROPERTIES, -1};
     mode = BROWSING;
     if (y < LIST_TOP) return;
     int row = row_at(y);
@@ -1147,6 +1181,10 @@ int main(int argc, char **argv) {
         }
         if (event.type == EVENT_MOUSE_MOVE && !menu.open) {
             drag_marked(event.x, event.y);
+            continue;
+        }
+        if (mode == SHOWING) {                   /* any key or click closes them */
+            if (event.type != EVENT_SCROLL) mode = BROWSING;
             continue;
         }
         message[0] = '\0';

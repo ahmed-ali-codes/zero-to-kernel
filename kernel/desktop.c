@@ -409,7 +409,7 @@ static const struct {
 static menu_t    menu;
 static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL */
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
-       MENU_ARRANGE, MENU_UNDO, MENU_REDO, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE,
+       MENU_ARRANGE, MENU_UNDO, MENU_REDO, MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_RENAME, MENU_DELETE, MENU_PROPERTIES,
        MENU_COPY, MENU_PASTE, MENU_CLOSE, MENU_RESTART, MENU_POWER_OFF, MENU_RESTART_NOW,
        MENU_POWER_OFF_NOW, MENU_UNSAVED, MENU_CLOSE_NOW, MENU_CANCEL, MENU_START };
 
@@ -937,6 +937,7 @@ static void open_icon_menu(int icon) {
     menu_clear(&menu);
     if (icons_is_marked(icon) && icons_marked_count() > 1 && icons_marked_paths()[0]) {
         menu_add(&menu, "Delete", MENU_DELETE);
+        menu_add(&menu, "Properties", MENU_PROPERTIES);
         show_menu(0);
         return;
     }
@@ -946,6 +947,7 @@ static void open_icon_menu(int icon) {
         menu_add(&menu, "Show in folder", MENU_SHOW);
         menu_add(&menu, "Rename", MENU_RENAME);
         menu_add(&menu, "Delete", MENU_DELETE);
+        menu_add(&menu, "Properties", MENU_PROPERTIES);
     }
     show_menu(0);
 }
@@ -1000,6 +1002,11 @@ static void delete_icons(void) {
     if (paths[0] && drag_set(paths, "") == 0) launch("drop /trash");
 }
 
+static void show_properties(void) {
+    const char *paths = icons_marked_paths();
+    if (paths[0] && drag_set(paths, "") == 0) launch("info -dragged");
+}
+
 static void choose(int id) {
     if (id >= MENU_START) {
         launch(start_items[id - MENU_START].program);
@@ -1020,6 +1027,7 @@ static void choose(int id) {
             desktop_redraw(icon_area());
             break;
         case MENU_DELETE:     delete_icons();          break;
+        case MENU_PROPERTIES: show_properties();       break;
         case MENU_RESTART:    ask_first(1);            break;
         case MENU_POWER_OFF:  ask_first(0);            break;
         case MENU_UNSAVED:
@@ -1078,6 +1086,10 @@ static void handle_key(char key, int modifiers) {
     if (!window_front() && !(modifiers & MOD_ALT)) {
         if ((modifiers & MOD_CTRL) && (key == 'z' || key == 'y')) {
             ask_undo((char)key);
+            return;
+        }
+        if ((modifiers & MOD_CTRL) && key == 'i' && icons_marked_paths()[0]) {
+            show_properties();
             return;
         }
         window_come_back();                    /* all other keys are for a window */

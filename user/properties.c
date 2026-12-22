@@ -3,7 +3,6 @@
 #include "properties.h"
 #include "trash.h"
 
-#define BOX_WIDTH   590
 #define LINE        20
 #define EDGE        12
 #define TITLE       24
@@ -117,30 +116,32 @@ static const char *kind_of(const properties_t *p) {
 
 typedef struct {
     const surface_t *s;
-    rect_t           box;
-    int              y;
-} box_t;
+    int              x, y;
+} lines_t;
 
-static void show_line(box_t *l, const char *label, const char *value) {
-    draw_text(l->s, l->box.x + EDGE, l->y, label, FAINT);
-    draw_text(l->s, l->box.x + VALUES, l->y, value, INK);
+static void show_line(lines_t *l, const char *label, const char *value) {
+    draw_text(l->s, l->x + EDGE, l->y, label, FAINT);
+    draw_text(l->s, l->x + VALUES, l->y, value, INK);
     l->y += LINE;
 }
 
-void properties_draw(const surface_t *s, const properties_t *p) {
-    int  one = p->items == 1, root = strcmp(p->path, "/") == 0;
-    int  contains = p->is_dir || !one;
-    int  dated = one && p->modified && !root;
-    int  height = TITLE + 2 * 8 + LINE * (3 + one + (one && !root) + contains + dated);
-    char text[PATH_MAX + 64], folder[PATH_MAX];
-    box_t l = {s, rect((s->width - BOX_WIDTH) / 2, (s->height - height) / 2, BOX_WIDTH, height), 0};
+static int is_root(const properties_t *p)     { return strcmp(p->path, "/") == 0; }
+static int has_contents(const properties_t *p) { return p->is_dir || p->items > 1; }
+static int has_date(const properties_t *p) {
+    return p->items == 1 && p->modified && !is_root(p);
+}
 
-    draw_rect(s, l.box, PAPER);
-    draw_rect(s, rect(l.box.x, l.box.y, BOX_WIDTH, TITLE), TITLE_BAR);
-    draw_border(s, l.box, TITLE_BAR);
-    draw_text(s, l.box.x + EDGE, l.box.y + 4, "Properties", 0xFFFFFF);
-    l.y = l.box.y + TITLE + 8;
+int properties_height(const properties_t *p) {
+    int one = p->items == 1;
+    return 2 * 8 + LINE * (3 + one + (one && !is_root(p)) + has_contents(p) + has_date(p));
+}
 
+void properties_text(const surface_t *s, int x, int y, const properties_t *p) {
+    int     one = p->items == 1, root = is_root(p);
+    char    text[PATH_MAX + 64], folder[PATH_MAX];
+    lines_t l = {s, x, y + 8};
+
+    draw_rect(s, rect(x, y, PROPERTIES_WIDTH, properties_height(p)), PAPER);
     if (one) {
         const char *name = path_split(p->path, folder);
         show_line(&l, "Name", root ? "/" : name);
@@ -154,14 +155,14 @@ void properties_draw(const surface_t *s, const properties_t *p) {
     text[0] = '\0';
     add_size(text, p->bytes);
     show_line(&l, "Size", text);
-    if (contains) {
+    if (has_contents(p)) {
         text[0] = '\0';
         add_count(text, p->files, " file");
         strcat(text, ", ");
         add_count(text, p->directories, " folder");
         show_line(&l, "Contains", text);
     }
-    if (dated) {
+    if (has_date(p)) {
         text[0] = '\0';
         add_date(text, p->modified);
         show_line(&l, "Modified", text);
@@ -169,9 +170,19 @@ void properties_draw(const surface_t *s, const properties_t *p) {
     if (p->result < 0) {
         strcpy(text, "Not everything was counted: ");
         strcat(text, error_text(p->result));
-        draw_text(s, l.box.x + EDGE, l.y, text, 0xB02A2A);
+        draw_text(s, x + EDGE, l.y, text, 0xB02A2A);
     } else {
-        draw_text(s, l.box.x + EDGE, l.y, p->counting ? "Counting...   Esc: stop"
+        draw_text(s, x + EDGE, l.y, p->counting ? "Counting...   Esc: stop"
                                                       : "Any key or a click closes this.", FAINT);
     }
+}
+
+void properties_draw(const surface_t *s, const properties_t *p) {
+    int    height = TITLE + properties_height(p);
+    rect_t box = rect((s->width - PROPERTIES_WIDTH) / 2, (s->height - height) / 2,
+                      PROPERTIES_WIDTH, height);
+    properties_text(s, box.x, box.y + TITLE, p);
+    draw_rect(s, rect(box.x, box.y, box.width, TITLE), TITLE_BAR);
+    draw_border(s, box, TITLE_BAR);
+    draw_text(s, box.x + EDGE, box.y + 4, "Properties", 0xFFFFFF);
 }

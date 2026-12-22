@@ -559,11 +559,31 @@ static void look_after_terminals(void) {
     }
 }
 
+/* Undo and redo are programs. They run one after another, because each needs what the
+ * one before it has done. */
+static int  undo_task = 0;               /* the one that is running */
+static char undo_waiting[8] = "";        /* 'z' = undo, 'y' = redo */
+
+static void next_undo(void) {
+    if (undo_task || !undo_waiting[0]) return;
+    int id = program_start_builtin(undo_waiting[0] == 'z' ? "undo -desktop" : "redo -desktop");
+    for (char *p = undo_waiting; (*p = p[1]) != '\0'; p++) { }
+    if (id > 0) undo_task = id;
+    else desktop_notice("Undo is not possible now.");
+}
+
+static void ask_undo(char key) {
+    char more[2] = {key, '\0'};
+    if (strlen(undo_waiting) + 1 < sizeof(undo_waiting)) strcat(undo_waiting, more);
+    next_undo();
+}
+
 /* Release programs that nobody else waits for, and replace lost shells */
 static void collect_tasks(void) {
     task_result_t result;
     int id;
     while ((id = task_collect(&result)) > 0) {
+        if (id == undo_task) undo_task = 0;
         for (window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
             if (!w->used || w->closed || !w->terminal || w->terminal->shell != id) continue;
             w->terminal->shell = 0;
@@ -580,6 +600,7 @@ static void collect_tasks(void) {
             }
         }
     }
+    next_undo();
 }
 
 /* "" = a new terminal */
@@ -991,8 +1012,8 @@ static void choose(int id) {
         case MENU_TRASH:      launch("files /trash");  break;
         case MENU_SETTINGS:   launch("settings");      break;
         case MENU_DESKTOP:    launch("files " DESKTOP_DIRECTORY);    break;
-        case MENU_UNDO:       launch("undo -desktop"); break;
-        case MENU_REDO:       launch("redo -desktop"); break;
+        case MENU_UNDO:       ask_undo('z');  break;
+        case MENU_REDO:       ask_undo('y');  break;
         case MENU_ARRANGE:    icons_arrange();         break;
         case MENU_RENAME:
             icons_rename();
@@ -1056,7 +1077,7 @@ static void handle_key(char key, int modifiers) {
     }
     if (!window_front() && !(modifiers & MOD_ALT)) {
         if ((modifiers & MOD_CTRL) && (key == 'z' || key == 'y')) {
-            launch(key == 'z' ? "undo -desktop" : "redo -desktop");
+            ask_undo((char)key);
             return;
         }
         window_come_back();                    /* all other keys are for a window */

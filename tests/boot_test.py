@@ -1313,6 +1313,10 @@ def test_undo(vm):
     vm.key("ctrl-y")                                # on the desktop
     vm.wait_for_color((icon[0] - 8, icon[1] - 10), vm.colors((icon[0] - 60, icon[1] - 10))[0])
     undo()
+    for name in ("ctrl-y", "ctrl-z") * 3:           # quickly: they must not overlap
+        vm.key(name)
+    time.sleep(2)
+    vm.wait_for_color((icon[0] - 8, icon[1] - 10), (0xFB, 0xFB, 0xF8))
     vm.type("\n")
     vm.click(*icon, to=cell(0, 4))                  # a new change: nothing to redo now
     time.sleep(1)

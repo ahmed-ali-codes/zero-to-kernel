@@ -898,6 +898,146 @@ def test_right_click(vm):
     vm.wait_for_color((805, 590), vm.colors((700, 590))[0])
 
 
+def test_dragging(vm):
+    """In Files: into a directory, a level up, to the trash, and not at all."""
+    for command in ["mkd /d", "mkd /d/box"] + ["new /d/%s.txt" % name for name in "abcdef"]:
+        vm.run(command)
+    x, y = 68, 76
+    vm.type("files /d &\n")
+    vm.wait_for_color((x + 300, y - 12), BLUE)
+    time.sleep(0.3)
+
+    def row(index):
+        return x + 250, y + 70 + 20 * index         # the directory "box" is row 0
+
+    def drag(start, end):
+        vm.click(*start, to=end)
+        time.sleep(0.5)
+
+    # a and b together into the box, c and d after each other to other places
+    vm.click(*row(1))
+    vm.key("shift-down")
+    time.sleep(0.3)
+    drag(row(2), row(0))
+    drag(row(1), (x + 28, y + 17))                  # "Up"
+    drag(row(1), (x + 565, y + 17))                 # "Trash"
+    drag(row(1), row(2))                            # onto a file: nothing happens
+    drag(row(0), row(0))
+    # Escape stops it
+    vm.move(*row(2))
+    vm.command("mouse_button 1")
+    vm.move(*row(0))
+    vm.key("esc")
+    time.sleep(0.3)
+    vm.command("mouse_button 0")
+    time.sleep(0.3)
+    vm.key("alt-f4")
+    vm.type("\n")
+    vm.wait_for("files finished")
+    vm.type("goto /\nfind .txt\ngoto /root\n")
+    text = vm.wait_for("Moved to: /root\n")
+    vm.wait_for(re.escape(PROMPT) + "$")
+    names = re.findall(r"  (/\S+\.txt)", text)
+    assert sorted(n for n in names if "Big" not in n) == [
+        "/c.txt", "/d/box/a.txt", "/d/box/b.txt", "/d/e.txt", "/d/f.txt"], text
+    expect(vm.run("see /trash/.places"), "d.txt/d/d.txt")
+
+
+ICONS = {name: (976, 38 + 84 * i) for i, name in
+         enumerate(("Files", "Terminal", "Notepad", "Paint", "Trash", "first", "second"))}
+
+
+def test_icons(vm):
+    """Apps and files on the desktop."""
+    def window(open):                               # the third one opened next
+        vm.wait_for_color((500, 36), GREY if open else BLUE)
+
+    def double_click(name):
+        vm.click(*ICONS[name])
+        vm.click(*ICONS[name])
+
+    def background():
+        return vm.colors(ICONS["first"])[0]
+
+    empty = vm.colors((800, ICONS["first"][1]))[0]
+    vm.wait_for_color(ICONS["first"], empty)
+    vm.run("new /desktop/a note.txt")
+    deadline = time.time() + 5
+    while background() == empty:
+        assert time.time() < deadline, "the new file has no icon"
+        time.sleep(0.2)
+    double_click("Notepad")
+    window(open=True)
+    time.sleep(0.4)
+    vm.type("from an icon")
+    vm.key("ctrl-a")
+    vm.key("ctrl-c")
+    vm.key("alt-f4")
+    vm.type("n")
+    window(open=False)
+    # Write into the file, opened from its icon
+    double_click("first")
+    window(open=True)
+    time.sleep(0.4)
+    vm.key("ctrl-v")
+    vm.key("ctrl-s")
+    vm.key("alt-f4")
+    window(open=False)
+    expect(vm.run("see /desktop/a note.txt"), "from an icon")
+    # "Show in folder" selects the file; send it to the trash there
+    vm.right_click(*ICONS["first"])
+    vm.click(ICONS["first"][0] + 10, ICONS["first"][1] + 4 + 22 + 11)
+    window(open=True)
+    time.sleep(0.5)
+    vm.key("delete")
+    time.sleep(0.5)
+    vm.key("alt-f4")
+    window(open=False)
+    vm.wait_for_color(ICONS["first"], empty)
+    expect(vm.run("see /trash/.places"), "a note.txt/desktop/a note.txt")
+    expect(vm.run("deld /desktop"), "system directory")
+    expect(vm.run("mov /desktop /bin"), "Error")
+
+
+def test_text_menus(vm):
+    """Copy from a terminal and paste into Notepad and back, with the menus."""
+    vm.run("cls")
+    vm.run("wrt magic words")                       # in row 2 of the terminal
+    vm.click(44, 88, to=(40 + 10 * 8 + 4, 88))      # "magic words"
+    vm.right_click(300, 300)
+    vm.click(330, 300 + 4 + 11)                     # "Copy"
+    vm.click(*BUTTONS["Notepad"])
+    vm.wait_for_color((500, 36), GREY)
+    time.sleep(0.5)
+    vm.right_click(400, 350)
+    vm.click(430, 350 + 4 + 11)                     # "Paste"
+    vm.type(" twice ")
+    vm.right_click(400, 350)
+    vm.click(430, 350 + 4 + 11)
+    vm.right_click(400, 350)
+    vm.click(430, 350 + 4 + 2 * 22 + 11)            # "Select all"
+    vm.right_click(170, 206)                        # inside of the selected text
+    vm.click(200, 206 + 4 + 11)                     # "Cut"
+    time.sleep(0.3)
+    vm.key("alt-f4")
+    vm.type("n")
+    vm.wait_for_color((500, 36), BLUE)
+    vm.type("wrt ")
+    vm.right_click(300, 300)
+    vm.click(330, 300 + 4 + 11)                     # "Paste": nothing is selected
+    time.sleep(0.3)
+    vm.type("\n")
+    expect(vm.wait_for(r"wrt .*\n\n.*\n"), "magic words twice magic words")
+    # "Close" in a second terminal
+    vm.right_click(300, 300)
+    vm.click(330, 300 + 4 + 22 + 11)                # "New terminal"
+    vm.wait_for_color((600, 36), GREY)
+    time.sleep(0.3)
+    vm.right_click(400, 350)
+    vm.click(430, 350 + 4 + 2 * 22 + 11)
+    vm.wait_for_color((600, 36), BLUE)
+
+
 def test_calculator(vm):
     """The results are copied into a terminal."""
     def result(keys):
@@ -997,6 +1137,10 @@ TRASH_TESTS = [test_boot, test_trash, test_power_off]
 TRASH_IN_RAM_TESTS = [test_boot_without_disk, test_trash, test_power_off]
 SELECT_TESTS = [test_boot, test_selection, test_search, test_right_click, test_power_off]
 SELECT_IN_RAM_TESTS = [test_boot_without_disk] + SELECT_TESTS[1:]
+DRAG_TESTS = [test_boot, test_dragging, test_power_off]
+DRAG_IN_RAM_TESTS = [test_boot_without_disk] + DRAG_TESTS[1:]
+ICON_TESTS = [test_boot, test_icons, test_text_menus, test_power_off]
+ICONS_IN_RAM_TESTS = [test_boot_without_disk] + ICON_TESTS[1:]
 CALCULATOR_TESTS = [test_boot_without_disk, test_calculator, test_power_off]
 COPY_TESTS = [test_copy_and_paste, test_power_off]
 TEXT_TESTS = [test_text_mode, test_files, test_power_off]
@@ -1136,6 +1280,18 @@ def main():
         def select_in_ram():
             return machine("select-in-ram", SELECT_IN_RAM_TESTS)
 
+        def drag():
+            return machine("drag", DRAG_TESTS, disk=new_disk(workdir, "drag.img", programs))
+
+        def drag_in_ram():
+            return machine("drag-in-ram", DRAG_IN_RAM_TESTS)
+
+        def icons():
+            return machine("icons", ICON_TESTS, disk=new_disk(workdir, "icons.img", programs))
+
+        def icons_in_ram():
+            return machine("icons-in-ram", ICONS_IN_RAM_TESTS)
+
         def trash_in_ram():
             return machine("trash-in-ram", TRASH_IN_RAM_TESTS)
 
@@ -1146,7 +1302,8 @@ def main():
             return machine("little-ram", LITTLE_RAM_TESTS, ram="8M")
 
         groups = [desktop, resize, copy, sound, settings, pictures, paint, files, ram, run_programs, tasks,
-                  trash, trash_in_ram, select, select_in_ram, calculator, no_disk, text_mode, little_ram]
+                  trash, trash_in_ram, select, select_in_ram, drag, drag_in_ram, icons,
+                  icons_in_ram, calculator, no_disk, text_mode, little_ram]
         with concurrent.futures.ThreadPoolExecutor(len(groups)) as pool:
             passed = all(list(pool.map(lambda group: group(), groups)))
     print("All tests passed." if passed else "Some tests FAILED.")

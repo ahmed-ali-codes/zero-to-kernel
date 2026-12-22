@@ -8,6 +8,7 @@
  * ============================================================================ */
 
 #include "../include/desktop.h"
+#include "../include/clipboard.h"
 #include "../include/filesystem.h"
 #include "../include/gfx.h"
 #include "../include/icons.h"
@@ -389,7 +390,7 @@ static void draw_taskbar(void) {
 static menu_t    menu;
 static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL */
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
-       MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW };
+       MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_COPY, MENU_PASTE, MENU_CLOSE };
 
 /* Where the icons are */
 static rect_t icon_area(void) { return rect(0, 8, screen.width, bar().y - 8); }
@@ -616,6 +617,15 @@ static void press_icon(void) {
     last_time = timer_get_ticks();
 }
 
+static void open_terminal_menu(window_t *w) {
+    menu_clear(&menu);
+    if (w->terminal->selected) menu_add(&menu, "Copy", MENU_COPY);
+    if (clipboard_length()) menu_add(&menu, "Paste", MENU_PASTE);
+    menu_add(&menu, "New terminal", MENU_TERMINAL);
+    menu_add(&menu, "Close", MENU_CLOSE);
+    show_menu(w);
+}
+
 static void open_icon_menu(int icon) {
     select_icon(icon);
     menu_clear(&menu);
@@ -648,6 +658,9 @@ static void choose(int id) {
         case MENU_NO_PICTURE: launch("wallpaper off"); break;
         case MENU_OPEN:       open_icon(0);            break;
         case MENU_SHOW:       open_icon(1);            break;
+        case MENU_COPY:       terminal_copy(menu_window->terminal);  break;
+        case MENU_PASTE:      terminal_paste(menu_window->terminal); break;
+        case MENU_CLOSE:      ask_to_close(menu_window);             break;
     }
 }
 
@@ -750,7 +763,8 @@ static void press_right(int modifiers) {
     window_raise(w);
     update_sides();
     if (!rect_has(window_content(w), mouse_x, mouse_y)) return;
-    send_mouse(w, EVENT_RIGHT_DOWN, 0, modifiers);
+    if (w->terminal) open_terminal_menu(w);
+    else send_mouse(w, EVENT_RIGHT_DOWN, 0, modifiers);
 }
 
 static void release(void) {

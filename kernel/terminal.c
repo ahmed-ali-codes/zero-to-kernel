@@ -337,7 +337,8 @@ int terminal_is_selected(const terminal_t *t, int row, int col) {
            col >= first && col <= last;
 }
 
-static void copy_selected(terminal_t *t) {
+void terminal_copy(terminal_t *t) {
+    if (!t->selected) return;
     char *text = kmalloc((HISTORY_LINES + TERMINAL_MAX_ROWS) * (TERMINAL_MAX_COLS + 1));
     if (!text) return;
     uint32_t length = 0;
@@ -363,7 +364,7 @@ static void copy_selected(terminal_t *t) {
     screen_update(t);
 }
 
-static void start_paste(terminal_t *t) {
+void terminal_paste(terminal_t *t) {
     if (!clipboard_length()) return;
     t->pasting       = 1;
     t->paste_at      = 0;
@@ -397,9 +398,9 @@ void terminal_key(terminal_t *t, char key, int modifiers) {
     int shift = modifiers & MOD_SHIFT;
 
     if (modifiers & MOD_CTRL) {
-        if (key == 'c' && t->selected) copy_selected(t);
+        if (key == 'c' && t->selected) terminal_copy(t);
         else if (key == 'c') interrupt(t);
-        if (key == 'v') start_paste(t);
+        if (key == 'v') terminal_paste(t);
         return;
     }
     if (key == KEY_PAGE_UP)                    terminal_scroll(t, SCROLL_PAGE);

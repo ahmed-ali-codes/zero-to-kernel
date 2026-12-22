@@ -123,4 +123,8 @@ void terminal_select_from(terminal_t *t, int row, int col);
 void terminal_select_to(terminal_t *t, int row, int col);
 int  terminal_is_selected(const terminal_t *t, int row, int col);
 
+/* What the menu offers, the same as Ctrl+C and Ctrl+V */
+void terminal_copy(terminal_t *t);             /* only if something is selected */
+void terminal_paste(terminal_t *t);
+
 #endif /* TERMINAL_H */

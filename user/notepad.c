@@ -8,6 +8,7 @@
  * all. Shift with the arrow keys selects, and so does dragging the mouse.
  * ============================================================================ */
 
+#include "../include/menu.h"
 #include "window.h"
 
 #define TOOLBAR      32
@@ -42,6 +43,8 @@ static int   wanted_col = -1;                /* when moving up and down */
 static int  *starts = NULL;
 static int   row_count = 0, row_room = 0;
 static int   first_row = 0;
+
+static menu_t menu;                          /* after a right click */
 
 /* --------------------------------------------------------------------------
  * Rows
@@ -456,6 +459,7 @@ static void draw(void) {
                           SCROLLBAR - 2, size), THUMB);
     }
     draw_status(s);
+    menu_draw(s, &menu);
     window_show(&window);
 }
 
@@ -478,12 +482,14 @@ static void delete_at(int index) {
     else if (index >= 0 && index < length) replace(index, 1, "", 0);
 }
 
+static void select_all(void) {
+    anchor = 0;
+    cursor = length;
+}
+
 static void control_key(int key) {
     static const char keys[] = "nos\1zxcv";    /* in the order of the buttons */
-    if (key == 'a') {
-        anchor = 0;
-        cursor = length;
-    }
+    if (key == 'a') select_all();
     for (int i = 0; i < BUTTONS; i++) {
         if (keys[i] == key) do_action(i);
     }
@@ -566,7 +572,45 @@ static void press(int x, int y) {
     last_time  = uptime_ms();
 }
 
+#define SELECT_ALL BUTTONS                   /* in the menu, next to the actions */
+
+static void right_press(int x, int y) {
+    if (mode != EDITING || y < TOOLBAR || y >= window.surface.height - STATUS) return;
+    int index = index_under(x, y), from = selection_start();
+    if (index < from || index > from + selection_size()) move_to(index, 0);
+    wanted_col = -1;
+    selecting  = 0;
+    menu_clear(&menu);
+    if (selection_size()) {
+        menu_add(&menu, "Cut", CUT);
+        menu_add(&menu, "Copy", COPY);
+    }
+    menu_add(&menu, "Paste", PASTE);
+    menu_add(&menu, "Undo", UNDO);
+    menu_add(&menu, "Select all", SELECT_ALL);
+    menu_open(&menu, x, y, window.surface.clip);
+}
+
+/* While the menu is open, it gets the mouse and the keys */
+static void use_menu(const event_t *e) {
+    int action = -1;
+    if (e->type == EVENT_MOUSE_MOVE) menu_move(&menu, e->x, e->y);
+    if (e->type == EVENT_KEY) action = menu_key(&menu, e->modifiers & MOD_CTRL ? 0 : e->key);
+    if (e->type == EVENT_MOUSE_DOWN) action = menu_click(&menu, e->x, e->y);
+    if (action == SELECT_ALL) {
+        select_all();
+    } else if (action >= 0) {
+        do_action(action);
+        show_cursor();
+    }
+}
+
 static void handle(const event_t *e) {
+    if (e->type == EVENT_RESIZE || e->type == EVENT_CLOSE) menu.open = 0;
+    if (menu.open && e->type != EVENT_RIGHT_DOWN) {
+        use_menu(e);
+        return;
+    }
     if (e->type == EVENT_KEY || e->type == EVENT_MOUSE_DOWN) message[0] = '\0';
     switch (e->type) {
         case EVENT_KEY:
@@ -579,6 +623,9 @@ static void handle(const event_t *e) {
         case EVENT_MOUSE_DOWN:
             press(e->x, e->y);
             show_cursor();
+            break;
+        case EVENT_RIGHT_DOWN:
+            right_press(e->x, e->y);
             break;
         case EVENT_MOUSE_MOVE:
             if (!selecting) break;
@@ -604,13 +651,8 @@ static void handle(const event_t *e) {
 }
 
 int main(int argc, char **argv) {
-    /* File names may contain spaces: put the arguments together again */
-    char path[PATH_MAX] = "";
-    for (int i = 1; i < argc; i++) {
-        if (strlen(path) + strlen(argv[i]) + 2 > sizeof(path)) break;
-        if (i > 1) strcat(path, " ");
-        strcat(path, argv[i]);
-    }
+    char path[PATH_MAX];
+    join_arguments(argc, argv, 1, path);
 
     int result = window_open(&window, "Notepad", 600, 420);
     if (result < 0) {

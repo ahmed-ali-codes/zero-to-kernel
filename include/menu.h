@@ -10,7 +10,7 @@
 
 #include "draw.h"
 
-#define MENU_MAX 12
+#define MENU_MAX 16
 
 typedef struct {
     int         open;

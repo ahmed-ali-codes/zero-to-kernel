@@ -64,6 +64,8 @@ static const char scancode_map_upper[128] = {
 #define SCANCODE_ALT_UP       0xB8
 #define SCANCODE_F4           0x3E
 #define SCANCODE_F2           0x3C
+#define SCANCODE_START_LEFT   0x5B      /* the Windows keys, after 0xE0 */
+#define SCANCODE_START_RIGHT  0x5C
 
 /* Caps Lock */
 #define SCANCODE_CAPSLOCK     0x3A
@@ -137,6 +139,11 @@ static void keyboard_irq_handler(registers_t *regs) {
         if (letter >= 'a' && letter <= 'z' && !is_e0) {
             desktop_key(letter, MOD_CTRL | (shift_held ? MOD_SHIFT : 0));
         }
+        return;
+    }
+
+    if (is_e0 && (scancode == SCANCODE_START_LEFT || scancode == SCANCODE_START_RIGHT)) {
+        if (desktop_is_on()) desktop_key(KEY_START, 0);
         return;
     }
 

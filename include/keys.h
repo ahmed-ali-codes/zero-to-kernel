@@ -21,6 +21,7 @@
 #define KEY_PAGE_DOWN    0x16
 #define KEY_F4           0x17
 #define KEY_F2           0x18
+#define KEY_START        0x19      /* the Windows key; only for the desktop */
 #define KEY_ESC          0x1B
 #define KEY_RESIZE       0x1C      /* not a key: the terminal has another size */
 #define KEY_DELETE       0x7F

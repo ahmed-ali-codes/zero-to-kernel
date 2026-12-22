@@ -18,6 +18,7 @@
 #include "../include/memory.h"
 #include "../include/menu.h"
 #include "../include/pmm.h"
+#include "../include/power.h"
 #include "../include/program.h"
 #include "../include/rtc.h"
 #include "../include/settings.h"
@@ -132,16 +133,12 @@ static void release_wallpaper(void) {
  * -------------------------------------------------------------------------- */
 static const struct {
     const char *label;
-    const char *program;                 /* NULL = a new terminal */
+    const char *program;                 /* "" = a new terminal */
 } launchers[] = {
-    {"Terminal", 0},
+    {"Start", 0},                        /* opens the menu */
+    {"Terminal", ""},
     {"Files", "files"},
     {"Notepad", "notepad"},
-    {"Clock", "clock"},
-    {"Snake", "snake"},
-    {"Paint", "paint"},
-    {"Settings", "settings"},
-    {"Calc", "calculator"},
 };
 #define LAUNCHERS     ((int)(sizeof(launchers) / sizeof(launchers[0])))
 #define GAP           6
@@ -376,7 +373,7 @@ static void draw_taskbar(void) {
     if (rect_is_empty(rect_overlap(bar(), screen.clip))) return;
     draw_rect(&screen, bar(), COLOR_BAR);
     for (int i = 0; i < LAUNCHERS; i++) {
-        draw_button(launcher_button(i), launchers[i].label, COLOR_BUTTON);
+        draw_button(launcher_button(i), launchers[i].label, i == 0 ? COLOR_ACTIVE : COLOR_BUTTON);
     }
     for (const window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
         if (!w->used || w->closed) continue;
@@ -386,11 +383,32 @@ static void draw_taskbar(void) {
     draw_text(&screen, clock_area().x + GAP, bar().y + 8, clock_text, COLOR_TEXT);
 }
 
-/* The menu after a right click on the background, an icon or a terminal */
+/* What the Start menu offers above "Restart" and "Power off" */
+static const struct {
+    const char *label, *program;         /* "" = a new terminal */
+} start_items[] = {
+    {"Terminal", ""},
+    {"Files", "files"},
+    {"Notepad", "notepad"},
+    {"Paint", "paint"},
+    {"Pictures", "pictures"},
+    {"Calculator", "calculator"},
+    {"Clock", "clock"},
+    {"Snake", "snake"},
+    {"Settings", "settings"},
+    {"Search files", "files -search"},
+    {"Trash", "files /trash"},
+};
+#define START_ITEMS ((int)(sizeof(start_items) / sizeof(start_items[0])))
+
+/* The Start menu, or the one after a right click on the background, an icon or a
+ * terminal. START_ITEMS ids from MENU_START on are for the table above. */
 static menu_t    menu;
 static window_t *menu_window = 0;        /* the terminal it belongs to, or NULL */
 enum { MENU_TERMINAL, MENU_FILES, MENU_SEARCH, MENU_TRASH, MENU_SETTINGS, MENU_DESKTOP,
-       MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW, MENU_COPY, MENU_PASTE, MENU_CLOSE };
+       MENU_NO_PICTURE, MENU_OPEN, MENU_SHOW,
+       MENU_COPY, MENU_PASTE, MENU_CLOSE, MENU_RESTART, MENU_POWER_OFF, MENU_RESTART_NOW,
+       MENU_POWER_OFF_NOW, MENU_CANCEL, MENU_START };
 
 /* Where the icons are */
 static rect_t icon_area(void) { return rect(0, 8, screen.width, bar().y - 8); }
@@ -511,9 +529,9 @@ static void collect_tasks(void) {
     }
 }
 
-/* NULL or "" = a new terminal */
+/* "" = a new terminal */
 static void launch(const char *program) {
-    int result = program && program[0] ? program_start_builtin(program) : desktop_open_terminal("");
+    int result = program[0] ? program_start_builtin(program) : desktop_open_terminal("");
     if (result == ERR_NO_MEMORY) desktop_notice("Not enough memory.");
     else if (result < 0) desktop_notice("Too many programs are running.");
 }
@@ -647,14 +665,46 @@ static void open_menu(void) {
     show_menu(0);
 }
 
+static void show_above_start(void) {
+    menu_window = 0;
+    menu_open(&menu, launcher_button(0).x, bar().y, rect(0, 0, screen.width, bar().y));
+    desktop_redraw(menu_area(&menu));
+}
+
+static void open_start_menu(void) {
+    menu_clear(&menu);
+    for (int i = 0; i < START_ITEMS; i++) menu_add(&menu, start_items[i].label, MENU_START + i);
+    menu_add(&menu, "Restart", MENU_RESTART);
+    menu_add(&menu, "Power off", MENU_POWER_OFF);
+    show_above_start();
+}
+
+/* Text that is not saved would be lost, so one click is not enough */
+static void ask_first(const char *label, int id) {
+    menu_clear(&menu);
+    menu_add(&menu, label, id);
+    menu_add(&menu, "Cancel", MENU_CANCEL);
+    show_above_start();
+}
+
 static void choose(int id) {
+    if (id >= MENU_START) {
+        launch(start_items[id - MENU_START].program);
+        return;
+    }
     switch (id) {
-        case MENU_TERMINAL:   launch(0);               break;
+        case MENU_TERMINAL:   launch("");               break;
         case MENU_FILES:      launch("files");         break;
         case MENU_SEARCH:     launch("files -search"); break;
         case MENU_TRASH:      launch("files /trash");  break;
         case MENU_SETTINGS:   launch("settings");      break;
         case MENU_DESKTOP:    launch("files " DESKTOP_DIRECTORY);    break;
+        case MENU_RESTART:    ask_first("Restart now", MENU_RESTART_NOW);      break;
+        case MENU_POWER_OFF:  ask_first("Power off now", MENU_POWER_OFF_NOW);  break;
+        case MENU_RESTART_NOW: case MENU_POWER_OFF_NOW:
+            if (fs_lock() < 0) break;                  /* not halfway a write */
+            if (id == MENU_RESTART_NOW) power_restart();
+            power_off();
         case MENU_NO_PICTURE: launch("wallpaper off"); break;
         case MENU_OPEN:       open_icon(0);            break;
         case MENU_SHOW:       open_icon(1);            break;
@@ -682,7 +732,12 @@ static void select_text(const window_t *w, int start) {
 static void handle_key(char key, int modifiers) {
     if (menu.open && !(modifiers & MOD_ALT)) {
         desktop_redraw(menu_area(&menu));
-        choose(menu_key(&menu, key));
+        if (key == KEY_START) menu.open = 0;
+        else choose(menu_key(&menu, key));
+        return;
+    }
+    if (key == KEY_START) {
+        open_start_menu();
         return;
     }
     window_t *front = window_front();
@@ -699,7 +754,9 @@ static void handle_key(char key, int modifiers) {
 
 static void press_taskbar(void) {
     for (int i = 0; i < LAUNCHERS; i++) {
-        if (rect_has(launcher_button(i), mouse_x, mouse_y)) launch(launchers[i].program);
+        if (!rect_has(launcher_button(i), mouse_x, mouse_y)) continue;
+        if (launchers[i].program) launch(launchers[i].program);
+        else open_start_menu();
     }
     for (window_t *w = window_slots; w < window_slots + WINDOW_MAX; w++) {
         if (!w->used || w->closed || !rect_has(window_button(w), mouse_x, mouse_y)) continue;

@@ -14,6 +14,7 @@ typedef struct node {
     char         path[PATH_MAX];
     char        *data;
     uint32_t     size;
+    uint32_t     room;             /* bytes that `data` has */
     int          is_dir;
     struct node *next;
 } node_t;
@@ -79,7 +80,23 @@ static int ram_write(const char *path, const void *data, uint32_t len) {
     }
     kfree(n->data);
     n->data = copy;
-    n->size = len;
+    n->size = n->room = len;
+    return FS_OK;
+}
+
+static int ram_append(const char *path, const void *data, uint32_t len, uint32_t expected) {
+    node_t *n = find(path);
+    if (!n) return ERR_NOT_FOUND;
+    if (n->room - n->size < len) {
+        char *bigger = kmalloc(expected);
+        if (!bigger) return ERR_NO_SPACE;
+        memcpy(bigger, n->data, n->size);
+        kfree(n->data);
+        n->data = bigger;
+        n->room = expected;
+    }
+    memcpy(n->data + n->size, data, len);
+    n->size += len;
     return FS_OK;
 }
 
@@ -140,6 +157,6 @@ static void ram_space(uint32_t *total_kb, uint32_t *free_kb) {
 
 const fs_backend_t ramfs_backend = {
     "RAM (lost at power off)",
-    ram_stat, ram_create, ram_read, ram_write, ram_remove, ram_move,
+    ram_stat, ram_create, ram_read, ram_write, ram_append, ram_remove, ram_move,
     ram_list, ram_space
 };

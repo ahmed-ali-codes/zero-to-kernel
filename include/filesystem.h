@@ -36,6 +36,9 @@ typedef struct {
     int  (*read)(const char *path, uint32_t offset, void *buf, uint32_t len);
     /* Replaces the whole contents; the old contents survive a failure */
     int  (*write)(const char *path, const void *data, uint32_t len);
+    /* Adds to the end. `expected` is the size the file will have when all parts
+     * are written */
+    int  (*append)(const char *path, const void *data, uint32_t len, uint32_t expected);
     int  (*remove)(const char *path);
     /* The caller has checked that the new parent exists, that the name is free
      * (or differs only in upper and lower case) and not inside of `from` */
@@ -84,6 +87,10 @@ int fs_create(const char *path, int is_dir);
 
 /* Replace the contents of a file. Returns `len` or an error. */
 int fs_write(const char *path, const void *data, size_t len);
+
+/* Add to the end of a file that will get `expected` bytes long. Fails at once if
+ * there is no room for that. Returns `len` or an error. */
+int fs_append(const char *path, const void *data, size_t len, uint32_t expected);
 
 /* Read up to `len` bytes starting at `offset`. Returns the number of bytes
  * read or an error. */

@@ -103,6 +103,11 @@ static int sys_write_file(const char *path, uint32_t data, uint32_t size) {
     return result;
 }
 
+static int sys_append(const char *path, uint32_t data, uint32_t size, uint32_t expected) {
+    if (size > MAX_FILE_SIZE || expected > MAX_FILE_SIZE || !readable(data, size)) return ERR_FAILED;
+    return fs_append(path, (const void *)data, size, expected);
+}
+
 static int sys_file_info(const char *path, uint32_t info) {
     if (!writable(info, sizeof(file_info_t))) return ERR_FAILED;
     return fs_info(path, (file_info_t *)info);
@@ -124,6 +129,7 @@ static int locked_file_call(const registers_t *r, const char *path) {
         case SYS_FILE_SIZE:  return fs_size(path);
         case SYS_READ_FILE:  return sys_read_file(path, r->ecx, r->edx, r->esi);
         case SYS_WRITE_FILE: return sys_write_file(path, r->ecx, r->edx);
+        case SYS_APPEND:     return sys_append(path, r->ecx, r->edx, r->esi);
         case SYS_FILE_INFO:  return sys_file_info(path, r->ecx);
         case SYS_LIST_DIR:   return sys_list_dir(path, r->ecx, r->edx);
         case SYS_CREATE:     return fs_create(path, r->ecx != 0);
@@ -307,7 +313,7 @@ static int system_call(const registers_t *r) {
         case SYS_FILE_SIZE: case SYS_READ_FILE: case SYS_WRITE_FILE:
         case SYS_FILE_INFO: case SYS_LIST_DIR:  case SYS_CREATE:
         case SYS_DELETE:    case SYS_GO_TO:     case SYS_START:
-        case SYS_MOVE:
+        case SYS_MOVE:      case SYS_APPEND:
             return file_call(r);
 
         case SYS_WAIT:

@@ -614,6 +614,10 @@ static int write_chain(uint32_t cluster, const uint8_t *data, uint32_t len) {
     return 0;
 }
 
+static uint32_t clusters_for(uint32_t bytes) {
+    return bytes / cluster_bytes + (bytes % cluster_bytes != 0);
+}
+
 static int fat_write(const char *path, const void *data, uint32_t len) {
     found_t  f;
     uint32_t chain = 0;
@@ -621,7 +625,7 @@ static int fat_write(const char *path, const void *data, uint32_t len) {
     if (result != FS_OK) return result;
 
     if (len > 0) {
-        result = alloc_chain(len / cluster_bytes + (len % cluster_bytes != 0), &chain);
+        result = alloc_chain(clusters_for(len), &chain);
         if (result != FS_OK) return result;
         if (write_chain(chain, data, len) < 0 || fat_sync() < 0) {
             free_chain(chain);
@@ -636,6 +640,54 @@ static int fat_write(const char *path, const void *data, uint32_t len) {
     result = free_chain(old);
     if (ata_flush() < 0) return ERR_IO;
     return result;
+}
+
+/* Fill the rest of the last cluster, where `used` bytes are. Returns 0 or -1. */
+static int fill_cluster(uint32_t cluster, uint32_t used, const void *data, uint32_t len) {
+    uint8_t *all = kmalloc(cluster_bytes);
+    if (!all) return -1;
+    memset(all, 0, cluster_bytes);
+    int result = ata_read(cluster_lba(cluster), (used + SECTOR_SIZE - 1) / SECTOR_SIZE, all);
+    memcpy(all + used, data, len);
+    if (result == 0) result = write_chain(cluster, all, used + len);
+    kfree(all);
+    return result;
+}
+
+static int fat_append(const char *path, const void *data, uint32_t len, uint32_t expected) {
+    found_t  f;
+    uint32_t chain = 0;
+    int result = find(path, &f);
+    if (result != FS_OK) return result;
+
+    uint32_t size = get32(f.raw + ENT_SIZE), last = start_cluster(&f);
+    uint32_t used = size % cluster_bytes, first = used ? cluster_bytes - used : 0;
+    if (first > len) first = len;
+    if (clusters_for(expected) - clusters_for(size) > free_clusters) return ERR_NO_SPACE;
+    for (uint32_t i = 1; i < clusters_for(size); i++) {
+        if (!valid_cluster(last)) return ERR_IO;
+        last = fat[last];
+    }
+    if (size > 0 && !valid_cluster(last)) return ERR_IO;
+
+    /* Until the size in the directory changes, nobody sees any of this */
+    if (first > 0 && fill_cluster(last, used, data, first) < 0) return ERR_IO;
+    if (len > first) {
+        result = alloc_chain(clusters_for(len - first), &chain);
+        if (result != FS_OK) return result;
+        if (write_chain(chain, (const uint8_t *)data + first, len - first) < 0) {
+            free_chain(chain);
+            return ERR_IO;
+        }
+        if (size > 0) fat_set(last, chain);
+        else put16(f.raw + ENT_CLUSTER, chain);
+        if (fat_sync() < 0) return ERR_IO;
+    }
+    put32(f.raw + ENT_SIZE, size + len);
+    set_time(f.raw);
+    if (write_entry(f.dir, f.index, f.raw) < 0) return ERR_IO;
+    if (size + len >= expected && ata_flush() < 0) return ERR_IO;
+    return FS_OK;
 }
 
 static int is_dot_entry(const found_t *f) {
@@ -760,7 +812,7 @@ static void fat_space(uint32_t *total_kb, uint32_t *free_kb) {
 
 const fs_backend_t fat_backend = {
     "Disk (FAT16)",
-    fat_stat, fat_create, fat_read, fat_write, fat_remove, fat_move,
+    fat_stat, fat_create, fat_read, fat_write, fat_append, fat_remove, fat_move,
     fat_list, fat_space
 };
 

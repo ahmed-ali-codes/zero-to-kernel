@@ -96,6 +96,15 @@ int fs_write(const char *path, const void *data, size_t len) {
     return result < 0 ? result : (int)len;
 }
 
+int fs_append(const char *path, const void *data, size_t len, uint32_t expected) {
+    int size = fs_size(path);
+    if (size < 0) return size;
+    if (len > 0x7FFFFFFFu - (uint32_t)size) return ERR_NO_SPACE;
+    if (expected < (uint32_t)size + len) expected = (uint32_t)size + len;
+    int result = len ? backend->append(path, data, len, expected) : FS_OK;
+    return result < 0 ? result : (int)len;
+}
+
 int fs_read(const char *path, uint32_t offset, void *buf, size_t len) {
     int result = fs_size(path);
     return result < 0 ? result : backend->read(path, offset, buf, len);

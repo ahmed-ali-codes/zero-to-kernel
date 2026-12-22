@@ -144,6 +144,11 @@
                                                             about before MiniOS
                                                             is powered off     */
 
+#define SYS_APPEND        49   /* (path, data, size, expected)  add to the end of a
+                                                            file. `expected` is how
+                                                            large it will get: fails
+                                                            at once without room   */
+
 #define POWER_OFF      0
 #define POWER_RESTART  1
 
@@ -169,6 +174,7 @@
 #define ERR_NO_SOUND       (-17)
 #define ERR_INTO_ITSELF    (-18)
 #define ERR_UNSAVED        (-19)
+#define ERR_STOPPED        (-20)
 
 /* --------------------------------------------------------------------------
  * Data passed between the kernel and programs
